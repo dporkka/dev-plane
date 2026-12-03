@@ -52,7 +52,17 @@ func (a *AssignmentRedemption) RedeemBoundDispatch(ctx context.Context, worker, 
 	if e != nil || ctx.Err() != nil {
 		return deny
 	}
-	now := time.Now().UTC()
+	if e = validateTrustedDispatchAssignment(x, worker, reservation, generation, digest, time.Now().UTC()); e != nil {
+		return e
+	}
+	return a.store.RedeemAndBindArtifactDispatchRun(ctx, worker, reservation, generation, digest, x.RunID, x.OrganizationID, x.RepositoryID, x.LeaseToken)
+}
+
+func validateTrustedDispatchAssignment(x TrustedDispatchAssignment, worker, reservation string, generation uint64, digest string, now time.Time) error {
+	deny := errors.New("trusted dispatch assignment unavailable")
+	if worker == "" || reservation == "" || generation == 0 || !commandDigestValid(digest) {
+		return deny
+	}
 	if x.WorkerID != worker || x.ReservationID != reservation || x.Generation != generation || x.CommandSHA256 != digest || !x.ExpiresAt.After(now) || x.ExpiresAt.After(now.Add(5*time.Minute)) {
 		return deny
 	}
@@ -68,5 +78,5 @@ func (a *AssignmentRedemption) RedeemBoundDispatch(ctx context.Context, worker, 
 	if r.State != rp.CIStateAssigned || r.WorkerID != worker || r.HeadSHA != x.HeadSHA || r.PipelineID != x.Policy.PipelineID || r.RunID != x.Policy.RunID || r.JobID != x.Policy.JobID || r.AttemptID != x.Policy.AttemptID || r.AssignedAt.After(now) || r.AssignedAt.Before(now.Add(-5*time.Minute)) {
 		return deny
 	}
-	return a.store.RedeemAndBindArtifactDispatchRun(ctx, worker, reservation, generation, digest, x.RunID, x.OrganizationID, x.RepositoryID, x.LeaseToken)
+	return nil
 }

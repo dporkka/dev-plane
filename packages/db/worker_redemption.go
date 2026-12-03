@@ -198,6 +198,9 @@ func (db *DB) RedeemBoundDispatch(ctx context.Context, id, reservation string, g
 		if err != nil {
 			return err
 		}
+		if err = requireUnmanagedAssignment(ctx, tx, id, reservation); err != nil {
+			return err
+		}
 		return redeemBoundDispatchLocked(ctx, tx, w, reservation, generation, digest)
 	})
 }

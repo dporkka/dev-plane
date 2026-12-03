@@ -43,6 +43,38 @@ func (db *DB) bindArtifactDispatchRunLocked(ctx context.Context, tx *sql.Tx, w s
 	if exists != 1 {
 		return fmt.Errorf("redeemed bound dispatch required")
 	}
+	if e := db.lockArtifactRunScope(ctx, tx, run, organization, repository, lease); e != nil {
+		return e
+	}
+	hashed := sha256.Sum256([]byte(lease))
+	_, e := tx.ExecContext(ctx, `INSERT INTO artifact_dispatch_runs(worker_id,reservation_id,generation,command_sha256,run_id,organization_id,repository_id,lease_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, worker, reservation, generation, digest, run, organization, repository, hex.EncodeToString(hashed[:]))
+	return e
+}
+
+// RedeemAndBindArtifactDispatchRun atomically redeems a dispatch and binds its
+// artifact ownership. The trusted controller must already verify the exact
+// command-to-run association and authenticated principal. This is not a public
+// endpoint or authority to infer a run from worker-provided data.
+func (db *DB) RedeemAndBindArtifactDispatchRun(ctx context.Context, worker, reservation string, generation uint64, digest, run, organization, repository, lease string) error {
+	if strings.TrimSpace(worker) == "" || strings.TrimSpace(reservation) == "" || generation == 0 || generation > math.MaxInt64 || !commandDigestValid(digest) || run == "" || organization == "" || repository == "" || lease == "" {
+		return fmt.Errorf("invalid atomic dispatch ownership binding")
+	}
+	return db.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		w, e := lockWorker(ctx, tx, worker)
+		if e != nil {
+			return e
+		}
+		if e = requireUnmanagedAssignment(ctx, tx, worker, reservation); e != nil {
+			return e
+		}
+		if e = redeemBoundDispatchLocked(ctx, tx, w, reservation, generation, digest); e != nil {
+			return e
+		}
+		return db.bindArtifactDispatchRunLocked(ctx, tx, w, reservation, generation, digest, run, organization, repository, lease)
+	})
+}
+
+func (db *DB) lockArtifactRunScope(ctx context.Context, tx *sql.Tx, run, organization, repository, lease string) error {
 	// Lock the run after the canonical worker row, before reading tenant scope.
 	// UPDATE obtains a write lock on both supported engines.
 	res, e := tx.ExecContext(ctx, `UPDATE agent_runs SET execution_lease_token=execution_lease_token WHERE id=$1 AND status IN ('admitting','running') AND execution_lease_token=$2 AND execution_lease_expires_at>$3 AND recovery_review_required_at IS NULL`, run, lease, time.Now().UTC())
@@ -64,27 +96,5 @@ func (db *DB) bindArtifactDispatchRunLocked(ctx context.Context, tx *sql.Tx, w s
 	if e = tx.QueryRowContext(ctx, query, run, organization, repository).Scan(&task); e != nil {
 		return fmt.Errorf("artifact run scope: %w", e)
 	}
-	hashed := sha256.Sum256([]byte(lease))
-	_, e = tx.ExecContext(ctx, `INSERT INTO artifact_dispatch_runs(worker_id,reservation_id,generation,command_sha256,run_id,organization_id,repository_id,lease_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, worker, reservation, generation, digest, run, organization, repository, hex.EncodeToString(hashed[:]))
-	return e
-}
-
-// RedeemAndBindArtifactDispatchRun atomically redeems a dispatch and binds its
-// artifact ownership. The trusted controller must already verify the exact
-// command-to-run association and authenticated principal. This is not a public
-// endpoint or authority to infer a run from worker-provided data.
-func (db *DB) RedeemAndBindArtifactDispatchRun(ctx context.Context, worker, reservation string, generation uint64, digest, run, organization, repository, lease string) error {
-	if strings.TrimSpace(worker) == "" || strings.TrimSpace(reservation) == "" || generation == 0 || generation > math.MaxInt64 || !commandDigestValid(digest) || run == "" || organization == "" || repository == "" || lease == "" {
-		return fmt.Errorf("invalid atomic dispatch ownership binding")
-	}
-	return db.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		w, e := lockWorker(ctx, tx, worker)
-		if e != nil {
-			return e
-		}
-		if e = redeemBoundDispatchLocked(ctx, tx, w, reservation, generation, digest); e != nil {
-			return e
-		}
-		return db.bindArtifactDispatchRunLocked(ctx, tx, w, reservation, generation, digest, run, organization, repository, lease)
-	})
+	return nil
 }

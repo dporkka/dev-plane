@@ -137,6 +137,9 @@ func (db *DB) FinishWorkerDispatch(ctx context.Context, id, reservation string, 
 		if _, err := lockWorker(ctx, tx, id); err != nil {
 			return err
 		}
+		if err := requireUnmanagedAssignment(ctx, tx, id, reservation); err != nil {
+			return err
+		}
 		before, after := "reserved", "cancelled"
 		if completed {
 			before, after = "dispatched", "completed"
