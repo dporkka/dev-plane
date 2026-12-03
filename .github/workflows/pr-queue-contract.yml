@@ -11,6 +11,7 @@ on:
       - scripts/pr_queue_schedule.py
       - scripts/test_pr_queue_inventory.py
       - scripts/test_pr_queue_schedule.py
+      - 'scripts/test_pr_queue_*.py'
       - .github/workflows/pr-queue-contract.yml
   push:
     branches: [main]
@@ -22,6 +23,7 @@ on:
       - scripts/pr_queue_schedule.py
       - scripts/test_pr_queue_inventory.py
       - scripts/test_pr_queue_schedule.py
+      - 'scripts/test_pr_queue_*.py'
       - .github/workflows/pr-queue-contract.yml
 
 permissions:
