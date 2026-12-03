@@ -25,8 +25,9 @@ func exerciseTerminalReceipt(t *testing.T, a *DB, x TrustedDispatchAssignment, k
 	if e != nil {
 		t.Fatal(e)
 	}
+	hostPolicy, host, hostKey := hostFixture(t, x, terminal)
 	complete := func(orig, term rp.RemoteCIReceipt, p rp.RemoteCIPolicy, g uint64, d string) error {
-		return a.CompleteAssignedDispatch(ctx, x.WorkerID, x.ReservationID, g, d, p, orig, term)
+		return a.CompleteQuiescentAssignedDispatch(ctx, x.WorkerID, x.ReservationID, g, d, p, orig, term, hostPolicy, host)
 	}
 	deny := func(name string, e error) {
 		t.Helper()
@@ -81,6 +82,39 @@ func exerciseTerminalReceipt(t *testing.T, a *DB, x TrustedDispatchAssignment, k
 		t.Fatal(e)
 	}
 	deny("no execution start", complete(x.Receipt, bad, x.Policy, x.Generation, x.CommandSHA256))
+	deny("provider-only completion", a.CompleteAssignedDispatch(ctx, x.WorkerID, x.ReservationID, x.Generation, x.CommandSHA256, x.Policy, x.Receipt, terminal))
+	finishHost := func(p HostQuiescencePolicy, h HostQuiescenceReceipt) error {
+		return a.CompleteQuiescentAssignedDispatch(ctx, x.WorkerID, x.ReservationID, x.Generation, x.CommandSHA256, x.Policy, x.Receipt, terminal, p, h)
+	}
+	deny("missing host proof", finishHost(hostPolicy, HostQuiescenceReceipt{}))
+	badHost := host
+	badHost.Signature = "bad"
+	deny("bad host signature", finishHost(hostPolicy, badHost))
+	badHost = host
+	badHost.Record.WorkerID = "other"
+	deny("wrong host worker", finishHost(hostPolicy, signHostFixture(t, badHost, hostKey)))
+	badHost = host
+	badHost.Record.ReservationID = "other"
+	deny("wrong host reservation", finishHost(hostPolicy, signHostFixture(t, badHost, hostKey)))
+	badHost = host
+	badHost.Record.Generation++
+	deny("wrong host generation", finishHost(hostPolicy, signHostFixture(t, badHost, hostKey)))
+	badHost = host
+	badHost.Record.TerminalSHA256 = strings.Repeat("f", 64)
+	deny("wrong terminal digest", finishHost(hostPolicy, signHostFixture(t, badHost, hostKey)))
+	badHost = host
+	badHost.Record.ObservedAt = record.FinishedAt.Add(-time.Second)
+	deny("host proof before finish", finishHost(hostPolicy, signHostFixture(t, badHost, hostKey)))
+	badHost = host
+	badHost.Record.ObservedAt = time.Now().Add(time.Hour)
+	deny("future host proof", finishHost(hostPolicy, signHostFixture(t, badHost, hostKey)))
+	samePolicy := hostPolicy
+	samePolicy.PublicKey = x.Policy.PublicKey
+	deny("provider key cannot attest host", finishHost(samePolicy, signHostFixture(t, host, key)))
+	var hostCount int
+	if e := a.QueryRowContext(ctx, "SELECT COUNT(*) FROM scheduler_host_quiescence_receipts WHERE worker_id=$1 AND reservation_id=$2", x.WorkerID, x.ReservationID).Scan(&hostCount); e != nil || hostCount != 0 {
+		t.Fatalf("host proof unexpectedly stored: %d %v", hostCount, e)
+	}
 	state("dispatched", 0)
 	// Retain old generation through drain; terminal completion is reconciliation,
 	// not new dispatch admission.
@@ -108,6 +142,10 @@ func exerciseTerminalReceipt(t *testing.T, a *DB, x TrustedDispatchAssignment, k
 		t.Fatalf("completion winners=%d", winners)
 	}
 	state("completed", 1)
+	if e := a.QueryRowContext(ctx, "SELECT COUNT(*) FROM scheduler_host_quiescence_receipts WHERE worker_id=$1 AND reservation_id=$2", x.WorkerID, x.ReservationID).Scan(&hostCount); e != nil || hostCount != 1 {
+		t.Fatalf("host proof missing: %d %v", hostCount, e)
+	}
+
 	deny("receipt replay", complete(x.Receipt, terminal, x.Policy, x.Generation, x.CommandSHA256))
 	var outcome string
 	if e := a.QueryRowContext(ctx, "SELECT outcome FROM scheduler_terminal_receipts WHERE worker_id=$1 AND reservation_id=$2", x.WorkerID, x.ReservationID).Scan(&outcome); e != nil || outcome != "passed" {

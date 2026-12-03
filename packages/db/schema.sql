@@ -758,3 +758,12 @@ CREATE TABLE scheduler_terminal_receipts (
  PRIMARY KEY(worker_id,reservation_id),
  FOREIGN KEY(worker_id,reservation_id) REFERENCES scheduler_dispatch_assignments(worker_id,reservation_id)
 );
+CREATE TABLE scheduler_host_quiescence_receipts (
+ worker_id TEXT NOT NULL,
+ reservation_id TEXT NOT NULL,
+ receipt_sha256 TEXT NOT NULL UNIQUE,
+ receipt_json TEXT NOT NULL,
+ host_evidence_sha256 TEXT NOT NULL,
+ PRIMARY KEY(worker_id,reservation_id),
+ FOREIGN KEY(worker_id,reservation_id) REFERENCES scheduler_terminal_receipts(worker_id,reservation_id)
+);

@@ -17,6 +17,13 @@ import (
 // No inference from cancellation, expiry, missing jobs, or infrastructure errors.
 // Completion releases the reservation, not the run, artifact or physical resource.
 func (db *DB) CompleteAssignedDispatch(ctx context.Context, worker, reservation string, generation uint64, digest string, policy rp.RemoteCIPolicy, original, terminal rp.RemoteCIReceipt) error {
+	return errors.New("independent host quiescence receipt required")
+}
+
+// CompleteQuiescentAssignedDispatch verifies separate provider and host
+// observations, then persists both and releases capacity atomically.
+// Trusted controller policy must be pinned independently of either receipt.
+func (db *DB) CompleteQuiescentAssignedDispatch(ctx context.Context, worker, reservation string, generation uint64, digest string, policy rp.RemoteCIPolicy, original, terminal rp.RemoteCIReceipt, hostPolicy HostQuiescencePolicy, host HostQuiescenceReceipt) error {
 	deny := errors.New("terminal dispatch evidence unavailable")
 	if worker == "" || reservation == "" || generation == 0 || !commandDigestValid(digest) || policy.Provider != "woodpecker" {
 		return deny
@@ -36,8 +43,18 @@ func (db *DB) CompleteAssignedDispatch(ctx context.Context, worker, reservation 
 	if e != nil {
 		return e
 	}
+	if e = verifyHostQuiescence(worker, reservation, generation, digest, policy, terminal, hostPolicy, host, time.Now().UTC()); e != nil {
+		return e
+	}
+	hostRaw, e := json.Marshal(host)
+	if e != nil {
+		return e
+	}
 	return db.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, e := lockWorker(ctx, tx, worker); e != nil {
+			return e
+		}
+		if e := verifyHostQuiescence(worker, reservation, generation, digest, policy, terminal, hostPolicy, host, time.Now().UTC()); e != nil {
 			return e
 		}
 		var n int
@@ -45,6 +62,9 @@ func (db *DB) CompleteAssignedDispatch(ctx context.Context, worker, reservation 
 			return deny
 		}
 		if _, e := tx.ExecContext(ctx, "INSERT INTO scheduler_terminal_receipts(worker_id,reservation_id,receipt_sha256,receipt_json,outcome,finished_at_ms,recorded_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7)", worker, reservation, assignmentHash(terminalRaw), string(terminalRaw), r.Outcome, r.FinishedAt.UnixMilli(), time.Now().UTC().UnixMilli()); e != nil {
+			return e
+		}
+		if _, e := tx.ExecContext(ctx, "INSERT INTO scheduler_host_quiescence_receipts(worker_id,reservation_id,receipt_sha256,receipt_json,host_evidence_sha256) VALUES($1,$2,$3,$4,$5)", worker, reservation, assignmentHash(hostRaw), string(hostRaw), host.Record.HostEvidenceSHA256); e != nil {
 			return e
 		}
 		res, e := tx.ExecContext(ctx, "UPDATE worker_dispatch_reservations SET status='completed' WHERE worker_id=$1 AND reservation_id=$2 AND generation=$3 AND status='dispatched'", worker, reservation, generation)
