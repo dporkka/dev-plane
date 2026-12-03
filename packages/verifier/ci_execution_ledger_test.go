@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-dev-control-plane/db"
 	rp "github.com/ai-dev-control-plane/repoprotocol"
@@ -37,6 +38,16 @@ func TestControllerCILedgerLifecycle(t *testing.T) {
 	}
 	if err := database.RunMigrations("../db/migrations"); err != nil {
 		t.Fatal(err)
+	}
+	// Empty rollback is permitted and must leave the migration re-applicable.
+	if err := database.RunMigrationsDown("../db/migrations"); err != nil {
+		t.Fatalf("empty rollback: %v", err)
+	}
+	if err := database.RunMigrations("../db/migrations"); err != nil {
+		t.Fatalf("reapply after empty rollback: %v", err)
+	}
+	if database.Driver == "postgres" {
+		assertRollbackPreservesConcurrentAttempt(t, database, dsn)
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -104,8 +115,15 @@ func TestControllerCILedgerLifecycle(t *testing.T) {
 	if err := ledger.Start(ctx, q, "other", lease); err == nil {
 		t.Fatal("foreign worker accepted")
 	}
-	if err := ledger.Start(ctx, q, "worker", "fake"); err == nil {
-		t.Fatal("forged lease accepted")
+	// Flip one hex digit so the token is guaranteed distinct but still
+	// passes leaseDigest's format check and reaches the SQL comparison.
+	first := "0"
+	if lease[0] == '0' {
+		first = "1"
+	}
+	forged := first + lease[1:]
+	if err := ledger.Start(ctx, q, "worker", forged); err == nil {
+		t.Fatal("well-formed forged lease accepted")
 	}
 	if err := ledger.Start(ctx, q, "worker", lease); err != nil {
 		t.Fatal(err)
@@ -159,5 +177,82 @@ func TestControllerCILedgerLifecycle(t *testing.T) {
 	failed, err := attestor.Attest(ctx, q)
 	if err != nil || failed.Verify(q.HeadSHA, p) == nil || receipt.Verify(q.HeadSHA, p) == nil {
 		t.Fatal("failure or old attempt eligible")
+	}
+	if err := database.RunMigrationsDown("../db/migrations"); err == nil {
+		t.Fatal("nonempty rollback accepted")
+	}
+	if got, err := ledger.FetchAttempt(ctx, q); err != nil || got.ExitCode == nil || *got.ExitCode != 1 {
+		t.Fatalf("rollback failed to preserve the attempt: %+v %v", got, err)
+	}
+}
+
+// The writer holds an uncommitted row, invisible to READ COMMITTED reads.
+// Wait for the actual migration to request its exclusive table lock before
+// committing the writer. The old migration checked emptiness before that
+// lock and dropped the committed row. The repaired migration must reject
+// rollback and leave the original table and row intact.
+func assertRollbackPreservesConcurrentAttempt(t *testing.T, database *db.DB, dsn string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	rollbackDB, err := db.New(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rollbackDB.Close() }()
+	rollbackDB.SetMaxOpenConns(1)
+	rollbackDB.SetMaxIdleConns(1)
+	if _, err := rollbackDB.ExecContext(ctx, "SET statement_timeout = '10s'"); err != nil {
+		t.Fatal(err)
+	}
+	var rollbackPID int
+	if err := rollbackDB.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&rollbackPID); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	if _, err := writer.ExecContext(ctx, `INSERT INTO ci_execution_attempts
+ (provider,repository,pipeline_id,run_id,job_id,attempt_id,head_sha,definition_sha256,state,queued_ms)
+ VALUES ('dev-plane-ci','fixture/rollback','pipeline','run','job','concurrent', $1,$2,'queued',$3)`,
+		strings.Repeat("a", 40), strings.Repeat("b", 64), time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- rollbackDB.RunMigrationsDown("../db/migrations") }()
+	for {
+		var blocked bool
+		if err := writer.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+ WHERE pid=$1 AND relation='ci_execution_attempts'::regclass
+ AND mode='AccessExclusiveLock' AND NOT granted)`, rollbackPID).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("rollback returned before requesting the exclusive lock: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("rollback erased a concurrently committed attempt")
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var count int
+	if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM ci_execution_attempts WHERE repository='fixture/rollback' AND attempt_id='concurrent'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("concurrent attempt was not preserved: %d %v", count, err)
 	}
 }

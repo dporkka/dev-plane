@@ -34,9 +34,13 @@ CREATE TABLE ci_execution_attempts (
 
 -- +goose Down
 -- +goose StatementBegin
+-- Transactional rename takes PostgreSQL ACCESS EXCLUSIVE and SQLite
+-- schema/write locks before the emptiness check. Goose keeps the lock
+-- through DROP or rolls back the rename on guard failure.
+ALTER TABLE ci_execution_attempts RENAME TO ci_execution_attempts_rollback_guarded;
 CREATE TABLE ci_execution_rollback_guard (allowed INTEGER NOT NULL CHECK (allowed=1));
 INSERT INTO ci_execution_rollback_guard SELECT CASE WHEN EXISTS
-    (SELECT 1 FROM ci_execution_attempts) THEN 0 ELSE 1 END;
+    (SELECT 1 FROM ci_execution_attempts_rollback_guarded) THEN 0 ELSE 1 END;
 DROP TABLE ci_execution_rollback_guard;
-DROP TABLE ci_execution_attempts;
+DROP TABLE ci_execution_attempts_rollback_guarded;
 -- +goose StatementEnd
