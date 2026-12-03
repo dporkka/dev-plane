@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"sort"
 	"strings"
@@ -49,11 +50,15 @@ type Decision struct {
 	Skipped map[string]string `json:"skipped,omitempty"`
 }
 
+func positiveFinite(value float64) bool {
+	return value > 0 && !math.IsInf(value, 0)
+}
+
 func Validate(manifest Manifest) error {
 	if manifest.MaxParallel <= 0 {
 		return errors.New("max_parallel must be positive")
 	}
-	if manifest.Capacity.CPU <= 0 {
+	if !positiveFinite(manifest.Capacity.CPU) {
 		return errors.New("capacity cpu must be positive")
 	}
 	if manifest.Capacity.MemoryMB <= 0 {
@@ -73,7 +78,7 @@ func Validate(manifest Manifest) error {
 		if _, exists := tasks[task.ID]; exists {
 			return fmt.Errorf("duplicate task id %q", task.ID)
 		}
-		if task.Resources.CPU <= 0 || task.Resources.MemoryMB <= 0 {
+		if !positiveFinite(task.Resources.CPU) || task.Resources.MemoryMB <= 0 {
 			return fmt.Errorf("task %s resources must be positive", task.ID)
 		}
 		if task.Resources.CPU > manifest.Capacity.CPU || task.Resources.MemoryMB > manifest.Capacity.MemoryMB {
@@ -160,13 +165,22 @@ func Next(manifest Manifest, state State) (Decision, error) {
 
 	decision := Decision{Skipped: map[string]string{}}
 	running := make([]Task, 0)
-	used := Resources{}
+	remaining := Resources{CPU: manifest.Capacity.CPU, MemoryMB: manifest.Capacity.MemoryMB}
+	overcommitted := false
 	runningCount := 0
 	for _, task := range manifest.Tasks {
 		if state[task.ID] == StatusRunning {
 			running = append(running, task)
-			used.CPU += task.Resources.CPU
-			used.MemoryMB += task.Resources.MemoryMB
+			// Subtract only after a fit check: accumulated memory can wrap
+			// an int, and an already overcommitted host must not admit work.
+			if !overcommitted {
+				if task.Resources.CPU > remaining.CPU || task.Resources.MemoryMB > remaining.MemoryMB {
+					overcommitted = true
+				} else {
+					remaining.CPU -= task.Resources.CPU
+					remaining.MemoryMB -= task.Resources.MemoryMB
+				}
+			}
 			runningCount++
 		}
 	}
@@ -230,8 +244,8 @@ func Next(manifest Manifest, state State) (Decision, error) {
 		if runningCount+len(decision.Ready) >= manifest.MaxParallel {
 			break
 		}
-		if used.CPU+task.Resources.CPU > manifest.Capacity.CPU ||
-			used.MemoryMB+task.Resources.MemoryMB > manifest.Capacity.MemoryMB {
+		if overcommitted || task.Resources.CPU > remaining.CPU ||
+			task.Resources.MemoryMB > remaining.MemoryMB {
 			continue
 		}
 		if conflictsAny(task, selected) {
@@ -239,8 +253,8 @@ func Next(manifest Manifest, state State) (Decision, error) {
 		}
 		decision.Ready = append(decision.Ready, task.ID)
 		selected = append(selected, task)
-		used.CPU += task.Resources.CPU
-		used.MemoryMB += task.Resources.MemoryMB
+		remaining.CPU -= task.Resources.CPU
+		remaining.MemoryMB -= task.Resources.MemoryMB
 	}
 
 	if len(decision.Skipped) == 0 {
