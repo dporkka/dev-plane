@@ -294,7 +294,7 @@ func (p *CanonicalRunPlacement) Execute(ctx context.Context, runID string, execu
 	if err := p.requireOwnedRun(ctx, runID, token); err != nil {
 		return err
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(context.WithValue(ctx, boundPlacementKey{}, boundPlacementContext{owner: p, fence: f}))
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
