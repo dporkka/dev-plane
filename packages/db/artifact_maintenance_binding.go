@@ -151,6 +151,11 @@ func (db *DB) ClaimBoundCIArtifact(ctx context.Context, worker string, g uint64,
 		if b.status != "completed" {
 			return fmt.Errorf("terminal dispatch required")
 		}
+		var terminal int
+		if e = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM scheduler_terminal_receipts WHERE worker_id=$1 AND reservation_id=$2", worker, reservation).Scan(&terminal); e != nil || terminal != 1 {
+			return fmt.Errorf("durable terminal receipt required")
+		}
+
 		if e = db.lockArtifactRun(ctx, tx, b, "", "completed"); e != nil {
 			return e
 		}
