@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // StdioConfig controls a local Codex app-server process.
@@ -51,6 +52,7 @@ type StdioClient struct {
 	requests       map[uint64]chan ServerRequest
 
 	closeOnce sync.Once
+	closeErr  error
 	closed    chan struct{}
 	readErr   atomic.Value
 }
@@ -288,17 +290,21 @@ func (c *StdioClient) Close() error {
 	if c == nil {
 		return nil
 	}
-	var closeErr error
 	c.closeOnce.Do(func() {
 		close(c.closed)
 		if c.stdin != nil {
 			_ = c.stdin.Close()
 		}
 		if c.cmd != nil && c.cmd.Process != nil {
-			if err := c.cmd.Process.Signal(os.Interrupt); err != nil {
-				_ = c.cmd.Process.Kill()
-			}
-			_, _ = c.cmd.Process.Wait()
+			c.closeErr = stopStdioChild(c.cmd)
+		}
+		// Wait closes the started command's pipes. Explicitly close them as
+		// well for failed starts or a timed-out reap, so readers can exit.
+		if c.stdout != nil {
+			_ = c.stdout.Close()
+		}
+		if c.stderr != nil {
+			_ = c.stderr.Close()
 		}
 
 		c.pendingMu.Lock()
@@ -323,7 +329,51 @@ func (c *StdioClient) Close() error {
 		}
 		c.requestsMu.Unlock()
 	})
-	return closeErr
+	return c.closeErr
+}
+
+const (
+	stdioShutdownGrace = 500 * time.Millisecond
+	stdioReapTimeout   = 2 * time.Second
+)
+
+// stopStdioChild owns the direct child's sole Cmd.Wait. A cooperative
+// interrupt gets a short grace period; otherwise escalate to a kill. An
+// uninterruptible child is reported as a cleanup error, not a successful
+// release: the buffered waiter retains responsibility for eventual reaping.
+func stopStdioChild(cmd *exec.Cmd) error {
+	wait := make(chan error, 1)
+	go func() { wait <- cmd.Wait() }()
+	checkWait := func(err error) error {
+		var exitErr *exec.ExitError
+		if err == nil || errors.As(err, &exitErr) {
+			// Exit status is expected to be nonzero when we send a signal.
+			return nil
+		}
+		return fmt.Errorf("wait for codex app-server: %w", err)
+	}
+
+	if err := cmd.Process.Signal(os.Interrupt); err == nil {
+		grace := time.NewTimer(stdioShutdownGrace)
+		defer grace.Stop()
+		select {
+		case err := <-wait:
+			return checkWait(err)
+		case <-grace.C:
+		}
+	}
+	killErr := cmd.Process.Kill()
+	if errors.Is(killErr, os.ErrProcessDone) {
+		killErr = nil
+	}
+	reap := time.NewTimer(stdioReapTimeout)
+	defer reap.Stop()
+	select {
+	case err := <-wait:
+		return errors.Join(killErr, checkWait(err))
+	case <-reap.C:
+		return errors.Join(killErr, errors.New("codex app-server did not reap within shutdown timeout"))
+	}
 }
 
 func (c *StdioClient) readLoop() {
