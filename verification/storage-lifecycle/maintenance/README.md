@@ -8,7 +8,7 @@ The NOLOGIN fixture controller has execute permission only on the proposed adapt
 
 ## Qualification
 
-Actual PostgreSQL 18.6 and disposable Podman fixture under the existing guarded build admission. 24 PASS assertion groups cover role permissions, dispatch and generation fences, concurrent claim exclusion, pending claim persistence across disconnected clients, lifecycle rotation denial, actual non-force removal and reference refusal, receipt replay and uncertain outcome. The RED harness failed before installation on missing role/function; it is not a regression against a previously functioning adapter. No existing volume, live database, production migration or worker lifecycle was modified. Fixture-only teardown after the uncertainty assertion is not a registry-authorized retry.
+Actual PostgreSQL 18.6 and disposable Podman fixture under the existing guarded build admission. 23 PASS assertion groups cover role permissions, dispatch and generation fences, concurrent claim exclusion, pending claim persistence across disconnected clients, lifecycle rotation denial, actual non-force removal and reference refusal, receipt replay and uncertain outcome. The RED harness failed before installation on missing role/function; it is not a regression against a previously functioning adapter. No existing volume, live database, production migration or worker lifecycle was modified. Fixture-only teardown after the uncertainty assertion is not a registry-authorized retry.
 
 SQL SHA256: 2f95171a99600dba0a4b11192e40a7bc1abdb725b45e95eb9ab3a1b88dc5e648
 Test SHA256: 8b5f95dda5093790bbe2b13ae87850b2825d48489070238e6b040cfa929d018d
