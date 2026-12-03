@@ -39,6 +39,7 @@ import (
 	"github.com/ai-dev-control-plane/runtimes"
 
 	"github.com/ai-dev-control-plane/worker/internal/handlers"
+	"github.com/ai-dev-control-plane/worker/internal/hostbudget"
 	"github.com/ai-dev-control-plane/worker/internal/webhooks"
 )
 
@@ -159,11 +160,25 @@ func runWorker() int {
 	taskHandler := handlers.NewTaskHandler(database.DB, logger).WithEventPublisher(eventBus).WithRuntimeProvider(runtimeProvider, runtimeProviderName)
 	runExecutor := agentexecutor.New(database.DB, eventBus, logger).WithRuntimeProvider(runtimeProviderName, runtimeProvider)
 	reviewService := reviewer.NewReviewer(database.DB, logger)
+	var startBudget handlers.RunStartBudget = runExecutor
+	if guard := os.Getenv("DEV_PLANE_LOCAL_HOST_BUDGET_EXECUTABLE"); guard != "" {
+		gib, err := strconv.Atoi(os.Getenv("DEV_PLANE_LOCAL_HOST_BUDGET_GIB"))
+		if err != nil {
+			logger.Error("invalid local host budget GiB")
+			return 1
+		}
+		budget, err := hostbudget.New(startBudget, guard, gib, runtimeProviderName)
+		if err != nil {
+			logger.Error("invalid local host budget configuration", "error", err)
+			return 1
+		}
+		startBudget = budget
+	}
 	runAdmission := handlers.NewSchedulerAdmission(database.DB, handlers.SchedulerCapacity{
 		MaxParallel: *schedulerMaxParallel,
 		CPU:         *schedulerCPU,
 		MemoryMB:    *schedulerMemoryMB,
-	}).WithStartBudget(runExecutor)
+	}).WithStartBudget(startBudget)
 	runHandler := handlers.NewRunHandler(database.DB, logger, eventBus).
 		WithRunExecutor(runExecutor).
 		WithRunAdmission(runAdmission).
