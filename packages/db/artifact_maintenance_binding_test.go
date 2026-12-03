@@ -100,7 +100,15 @@ func exerciseArtifactMaintenanceOwnership(t *testing.T, a *DB, id, run, repo, or
 	r.FinishedAt = time.Now().UTC()
 	terminal, e := rp.SignRemoteCIReceipt(r, x.Policy.SignerKeyID, key)
 	must(e)
-	must(a.CompleteAssignedDispatch(ctx, id, "managed", 2, h, x.Policy, x.Receipt, terminal))
+	hostPolicy, host, _ := hostFixture(t, x, terminal)
+	must(a.CompleteQuiescentAssignedDispatch(ctx, id, "managed", 2, h, x.Policy, x.Receipt, terminal, hostPolicy, host))
+	deny("nonempty host receipt downgrade", goose.DownTo(a.DB, "migrations", 31))
+	var hostCount int
+	must(a.QueryRowContext(ctx, "SELECT COUNT(*) FROM scheduler_host_quiescence_receipts WHERE worker_id=$1", id).Scan(&hostCount))
+	if hostCount != 1 {
+		t.Fatal("host evidence lost on downgrade")
+	}
+
 	must(a.TransitionBoundWorker(ctx, id, 2, scheduler.WorkerDraining))
 	observe(3, 3)
 	must(a.TransitionBoundWorker(ctx, id, 3, scheduler.WorkerMaintenance))
