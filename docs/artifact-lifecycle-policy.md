@@ -10,3 +10,6 @@ This draft is a pure decision layer, not a garbage collector or deletion authori
 - Test real PostgreSQL concurrency, crash after claim/removal/before receipt, concurrent allocation, expired ownership, recovery-required states, evidence tampering, symlink/path substitution and stale container references. Test actual Podman on disposable fixtures only. Never prune existing database volumes by age alone.
 
 The initial policy helper has no runtime callers and performs no filesystem or database I/O. Full worker suite, integration wiring, resource registry, atomic claim, independent review and deployment authorization remain required.
+
+## Archive receipt verification (staged)
+The read-only scripts in scripts/artifact-archive verify the archive digest, the trusted source manifest digest, and the independently restored tree. They never extract an untrusted archive or remove source data. The worker-side receipt gate compares that result with controller-owned run/resource identity, expected digests and entry count, in addition to existing lease-aware eligibility. It is advisory and does not authorize deletion. A durable trusted registry, atomic claim, verified extraction, revalidation and independent retention authorization remain required. No receipt produced by an untrusted workload is authority.
