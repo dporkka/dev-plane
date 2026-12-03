@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -146,6 +147,7 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 		"DELETE FROM artifact_dispatch_runs",
 		"ALTER TABLE worker_dispatch_reservations DISABLE TRIGGER ALL",
 		"TRUNCATE scheduler_terminal_receipts",
+		"DELETE FROM scheduler_host_quiescence_receipts",
 	} {
 		_, e = b.ExecContext(ctx, q)
 		var p *pq.Error
@@ -155,7 +157,7 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 	}
 	if old := os.Getenv("DEVPLANE_FENCE_LEGACY_BINARY"); old != "" {
 		cmd := exec.CommandContext(ctx, old, "-test.run=^TestLegacyAssignmentFenceExternal$", "-test.v")
-		cmd.Env = append(os.Environ(), "DEVPLANE_FENCE_LEGACY_URL="+legacy.String(), "DEVPLANE_FENCE_LEGACY_WORKER="+id)
+		cmd.Env = []string{"DEVPLANE_FENCE_LEGACY_URL=" + legacy.String(), "DEVPLANE_FENCE_LEGACY_WORKER=" + id}
 		out, e := cmd.CombinedOutput()
 		if e != nil {
 			t.Fatalf("legacy binary failed: %v %s", e, out)
@@ -167,7 +169,25 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 	must(NewDurableAssignmentRedemption(a).RedeemBoundDispatch(ctx, id, x.ReservationID, 2, x.CommandSHA256))
 	deniedSQL("UPDATE worker_dispatch_reservations SET status='completed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 	deniedSQL("UPDATE scheduler_dispatch_assignments SET state='revoked' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
+
+	// Reproduce the old #290 SQL shape using a valid provider receipt,
+	// without host evidence. The deferred constraint must reject commit.
+	terminalRecord := x.Receipt.Record
+	terminalRecord.State = rp.CIStateTerminal
+	terminalRecord.Outcome = rp.CIOutcomePassed
+	code := 0
+	terminalRecord.ExitCode = &code
+	terminalRecord.StartedAt = terminalRecord.AssignedAt
+	terminalRecord.FinishedAt = time.Now().UTC()
+	providerOnly, e := rp.SignRemoteCIReceipt(terminalRecord, x.Policy.SignerKeyID, key)
+	must(e)
+	rawProvider, e := json.Marshal(providerOnly)
+	must(e)
+	deniedSQL(`WITH ins AS (INSERT INTO scheduler_terminal_receipts(worker_id,reservation_id,receipt_sha256,receipt_json,outcome,finished_at_ms,recorded_at_ms) VALUES($1,$2,$3,$4,'passed',$5,$5) RETURNING worker_id,reservation_id) UPDATE worker_dispatch_reservations d SET status='completed' FROM ins WHERE d.worker_id=ins.worker_id AND d.reservation_id=ins.reservation_id`, id, x.ReservationID, assignmentHash(rawProvider), string(rawProvider), terminalRecord.FinishedAt.UnixMilli())
 	exerciseTerminalReceipt(t, a, x, key)
+	deniedSQL("UPDATE scheduler_host_quiescence_receipts SET receipt_json='changed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
+	deniedSQL("DELETE FROM scheduler_host_quiescence_receipts WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
+
 	deniedSQL("DELETE FROM scheduler_terminal_receipts WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 	deniedSQL("UPDATE scheduler_terminal_receipts SET receipt_json='changed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 	deniedSQL("DELETE FROM artifact_dispatch_runs WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
