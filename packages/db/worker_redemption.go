@@ -132,6 +132,9 @@ func (db *DB) TransitionBoundWorker(ctx context.Context, id string, generation u
 		if count > o.Active {
 			o.Active = count
 		}
+		if err := requireNoUnresolvedArtifacts(ctx, tx, id); err != nil {
+			return err
+		}
 		updated, err := w.Transition(next, o, boundPolicy(next == scheduler.WorkerReady), time.Now().UTC())
 		if err != nil {
 			return err
