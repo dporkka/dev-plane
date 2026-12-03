@@ -28,6 +28,18 @@ func run(args []string) error {
 		return runInspect(args[1:])
 	case "login":
 		return runLogin(args[1:])
+	case "check":
+		return runCheck(args[1:])
+	case "evidence":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: dev-plane evidence verify <artifact>")
+		}
+		switch args[1] {
+		case "verify":
+			return runEvidenceVerify(args[2:])
+		default:
+			return fmt.Errorf("unknown evidence subcommand: %s", args[1])
+		}
 	case "tasks":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: dev-plane tasks <list|get|create|readiness>")
@@ -83,6 +95,8 @@ Usage:
   dev-plane agents local [--json]  (read-only local Herdr snapshot)
   dev-plane inspect [--path=<repo>] [--json]
   dev-plane login --base-url=<url>
+  dev-plane check --changed [--path=.] [--base=<ref>] [--dry-run] [--json] [--evidence-out=<file> --environment-digest=<digest> --runner-id=<id>]
+  dev-plane evidence verify [--path=.] [--environment-digest=<digest>] <artifact>
   dev-plane tasks list --project-id=<id>
   dev-plane tasks get <id>
   dev-plane tasks readiness <id>
