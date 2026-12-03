@@ -41,10 +41,14 @@ func (m *Manifest) PlanChecks(changedFiles []string) (CheckPlan, error) {
 	}
 
 	changed := map[string]bool{}
+	matchedFiles := map[string]bool{}
 	names := sortedComponentNames(m.Components)
 	for _, name := range names {
-		if componentMatches(m.Components[name], normalized) {
-			changed[name] = true
+		for _, file := range normalized {
+			if componentMatches(m.Components[name], []string{file}) {
+				changed[name] = true
+				matchedFiles[file] = true
+			}
 		}
 	}
 	plan.ChangedComponents = sortedSet(changed)
@@ -76,7 +80,35 @@ func (m *Manifest) PlanChecks(changedFiles []string) (CheckPlan, error) {
 
 	plan.AffectedComponents = sortedSet(affected)
 	plan.Checks = m.componentChecks(plan.AffectedComponents)
+	// Any unmapped input can invalidate the component graph or shared build
+	// configuration, even alongside a mapped source change. Retain scoped
+	// checks and add the conservative fallback instead of hiding that input.
+	if len(matchedFiles) != len(normalized) {
+		plan.Checks = mergeFallbackChecks(m.fallbackChecks(), plan.Checks)
+	}
 	return plan, nil
+}
+
+func mergeFallbackChecks(fallback, scoped []PlannedCheck) []PlannedCheck {
+	merged := append([]PlannedCheck{}, fallback...)
+	indices := map[string]int{}
+	for i, check := range merged {
+		indices[check.Kind+"\x00"+check.Command.Run] = i
+	}
+	for _, check := range scoped {
+		key := check.Kind + "\x00" + check.Command.Run
+		if i, exists := indices[key]; exists {
+			// Do not loosen an explicitly configured timeout when deduplicating.
+			current, candidate := merged[i].Command.TimeoutSeconds, check.Command.TimeoutSeconds
+			if candidate > 0 && (current == 0 || candidate < current) {
+				merged[i].Command.TimeoutSeconds = candidate
+			}
+			continue
+		}
+		indices[key] = len(merged)
+		merged = append(merged, check)
+	}
+	return orderChecks(merged)
 }
 
 func (m *Manifest) fallbackChecks() []PlannedCheck {

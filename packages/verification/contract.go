@@ -131,6 +131,14 @@ type CheckResult struct {
 
 // EvidenceInput contains the identities and results that verification evidence
 // must bind together.
+// validateCheckOutcome rejects internally contradictory execution results.
+func validateCheckOutcome(result CheckResult) error {
+	if result.Passed != (result.ExitCode == 0) {
+		return fmt.Errorf("check %q has contradictory pass status and exit code %d", result.ID, result.ExitCode)
+	}
+	return nil
+}
+
 type EvidenceInput struct {
 	TreeHash          string
 	Contract          Contract
@@ -186,6 +194,9 @@ func NewEvidence(input EvidenceInput) (Evidence, error) {
 
 	results := make(map[string]CheckResult, len(input.Checks))
 	for _, result := range input.Checks {
+		if err := validateCheckOutcome(result); err != nil {
+			return Evidence{}, err
+		}
 		id := strings.TrimSpace(result.ID)
 		if id == "" {
 			return Evidence{}, errors.New("check result id is required")
@@ -226,6 +237,11 @@ func NewEvidence(input EvidenceInput) (Evidence, error) {
 // FreshFor reports whether evidence still matches the exact candidate,
 // verification contract, and environment.
 func (e Evidence) FreshFor(treeHash string, contract Contract, environmentDigest string) (bool, string, error) {
+	for _, result := range e.Checks {
+		if err := validateCheckOutcome(result); err != nil {
+			return false, "", err
+		}
+	}
 	contractHash, err := contract.Digest()
 	if err != nil {
 		return false, "", err
