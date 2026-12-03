@@ -33,6 +33,7 @@ type RunHandler struct {
 	reviewer  ReviewService
 	admission RunAdmission
 	lease     *RunLeaseManager
+	placement *CanonicalRunPlacement
 }
 
 // RunExecutor executes queued agent runs.
@@ -78,6 +79,13 @@ func (h *RunHandler) WithRunAdmission(admission RunAdmission) *RunHandler {
 // lease is marked for review and is never reassigned automatically.
 func (h *RunHandler) WithRunLease(lease *RunLeaseManager) *RunHandler {
 	h.lease = lease
+	return h
+}
+
+// WithCanonicalPlacement is an opt-in gate. The run execution lease and local
+// admission must still be configured, and the broker connection must be trusted.
+func (h *RunHandler) WithCanonicalPlacement(placement *CanonicalRunPlacement) *RunHandler {
+	h.placement = placement
 	return h
 }
 
@@ -462,6 +470,9 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 	h.logger.Info("executing triggered run", "run_id", event.RunID, "task_id", event.TaskID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	if h.placement != nil && (h.lease == nil || h.admission == nil) {
+		return errors.New("canonical placement requires execution lease and local admission")
+	}
 	if h.admission != nil {
 		decision, err := h.admission.AdmitRun(ctx, event.RunID, event.TaskID)
 		if err != nil {
@@ -489,6 +500,11 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 	var err error
 	if h.lease != nil {
 		err = h.lease.Execute(ctx, event.RunID, func(execCtx context.Context) error {
+			if h.placement != nil {
+				return h.placement.Execute(execCtx, event.RunID, func(placementCtx context.Context) error {
+					return h.executor.ExecuteRun(placementCtx, event.RunID)
+				})
+			}
 			return h.executor.ExecuteRun(execCtx, event.RunID)
 		})
 	} else {

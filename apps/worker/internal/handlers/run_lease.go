@@ -189,7 +189,7 @@ func (m *RunLeaseManager) Execute(ctx context.Context, runID string, execute fun
 	if err := m.Acquire(ctx, runID, token, time.Now().UTC(), m.ttl); err != nil {
 		return err
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(context.WithValue(ctx, runLeaseTokenKey{}, token))
 	done := make(chan error, 1)
 	go func() {
 		ticker := time.NewTicker(m.heartbeatInterval)
