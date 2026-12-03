@@ -140,6 +140,26 @@ func (l ControllerCILedger) Finish(ctx context.Context, q RemoteCIQuery, worker,
 		identityPredicate(2)+` AND worker_id=$11 AND lease_hash=$12 AND state='running' AND started_ms<=$1`, args...)
 }
 
+// FinishWithRustArtifact atomically records a successful process exit and the
+// fixed resource bundle digest observed by the trusted controller. Only the
+// controller holding the current worker lease may call it. This is not a
+// job-facing API; caller must observe actual exit and independently collect
+// and persist the resource bundle before completing the attempt.
+func (l ControllerCILedger) FinishWithRustArtifact(ctx context.Context, q RemoteCIQuery, worker, lease string, exit int, artifact rp.CIArtifact) error {
+	r, err := l.identity(q)
+	hash, hashErr := leaseDigest(lease)
+	digest, digestErr := hex.DecodeString(artifact.SHA256)
+	if err != nil || hashErr != nil || !validControllerWorker(worker) ||
+		exit != 0 || artifact.Name != "rust-resource-evidence.json" || digestErr != nil || len(digest) != 32 ||
+		strings.ToLower(artifact.SHA256) != artifact.SHA256 || artifact.SizeBytes < 1 || artifact.SizeBytes > 1<<20 {
+		return ErrCIExecutionLifecycle
+	}
+	args := append([]any{time.Now().UTC().UnixMilli(), exit, artifact.SHA256, artifact.SizeBytes}, identityArgs(r)...)
+	args = append(args, worker, hash)
+	return l.one(ctx, `UPDATE ci_execution_attempts SET finished_ms=$1,exit_code=$2,rust_artifact_sha256=$3,rust_artifact_bytes=$4,state='terminal',lease_hash=NULL WHERE `+
+		identityPredicate(4)+` AND worker_id=$13 AND lease_hash=$14 AND state='running' AND started_ms<=$1 AND rust_artifact_sha256 IS NULL AND rust_artifact_bytes IS NULL`, args...)
+}
+
 func observedTime(n sql.NullInt64) time.Time {
 	if !n.Valid {
 		return time.Time{}
@@ -156,9 +176,10 @@ func (l ControllerCILedger) FetchAttempt(ctx context.Context, q RemoteCIQuery) (
 		return rp.RemoteCIRecord{}, err
 	}
 	var queued, assigned, started, finished, exit sql.NullInt64
-	var worker sql.NullString
-	if err := l.DB.QueryRowContext(ctx, `SELECT state,worker_id,queued_ms,assigned_ms,started_ms,finished_ms,exit_code FROM ci_execution_attempts WHERE `+
-		identityPredicate(0), identityArgs(r)...).Scan(&r.State, &worker, &queued, &assigned, &started, &finished, &exit); err != nil {
+	var worker, artifactSHA sql.NullString
+	var artifactBytes sql.NullInt64
+	if err := l.DB.QueryRowContext(ctx, `SELECT state,worker_id,queued_ms,assigned_ms,started_ms,finished_ms,exit_code,rust_artifact_sha256,rust_artifact_bytes FROM ci_execution_attempts WHERE `+
+		identityPredicate(0), identityArgs(r)...).Scan(&r.State, &worker, &queued, &assigned, &started, &finished, &exit, &artifactSHA, &artifactBytes); err != nil {
 		return rp.RemoteCIRecord{}, ErrCIExecutionLifecycle
 	}
 	r.WorkerID = worker.String
@@ -173,6 +194,15 @@ func (l ControllerCILedger) FetchAttempt(ctx context.Context, q RemoteCIQuery) (
 		if code == 0 {
 			r.Outcome = rp.CIOutcomePassed
 		}
+	}
+	if artifactSHA.Valid != artifactBytes.Valid {
+		return rp.RemoteCIRecord{}, ErrCIExecutionLifecycle
+	}
+	if artifactSHA.Valid {
+		if r.State != rp.CIStateTerminal || r.Outcome != rp.CIOutcomePassed || artifactBytes.Int64 < 1 || artifactBytes.Int64 > 1<<20 {
+			return rp.RemoteCIRecord{}, ErrCIExecutionLifecycle
+		}
+		r.Artifacts = []rp.CIArtifact{{Name: "rust-resource-evidence.json", SHA256: artifactSHA.String, SizeBytes: artifactBytes.Int64}}
 	}
 	if r.Validate() != nil {
 		return rp.RemoteCIRecord{}, ErrCIExecutionLifecycle
