@@ -13,6 +13,7 @@ require (
 )
 
 require (
+	github.com/ai-dev-control-plane/scheduler v0.0.0
 	github.com/mfridman/interpolate v0.0.2 // indirect
 	github.com/sethvargo/go-retry v0.3.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
@@ -21,4 +22,7 @@ require (
 )
 
 replace github.com/ai-dev-control-plane/agent-runtime => ../agent-runtime
+
 replace github.com/ai-dev-control-plane/repoprotocol => ../repoprotocol
+
+replace github.com/ai-dev-control-plane/scheduler => ../scheduler
