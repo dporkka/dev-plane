@@ -63,6 +63,53 @@ func exerciseArtifactMaintenanceOwnership(t *testing.T, a *DB, id, run, repo, or
 	must(a.IssueDispatchAssignment(ctx, x))
 	must(NewDurableAssignmentRedemption(a).RedeemBoundDispatch(ctx, id, "managed", 2, h))
 	digest := strings.Repeat("c", 64)
+	// Terminal evidence must be signed by the same pinned authority and
+	// correlated to the original assigned observation.
+	terminal := x.Receipt.Record
+	terminal.State = rp.CIStateTerminal
+	terminal.Outcome = rp.CIOutcomePassed
+	zero := 0
+	terminal.ExitCode = &zero
+	terminal.StartedAt = terminal.AssignedAt
+	terminal.FinishedAt = time.Now().UTC()
+	terminal.Artifacts = []rp.CIArtifact{{Name: "qualification.json", SHA256: digest, SizeBytes: 10}}
+	signed := func(r rp.RemoteCIRecord) rp.RemoteCIReceipt {
+		t.Helper()
+		v, e := rp.SignRemoteCIReceipt(r, x.Policy.SignerKeyID, key)
+		must(e)
+		return v
+	}
+	good := signed(terminal)
+	record := func(assigned, finished rp.RemoteCIReceipt) error {
+		return a.RecordAssignmentTerminalReceipt(ctx, id, "managed", 2, h, x.Policy, assigned, finished)
+	}
+	deny("wrong worker receipt", a.RecordAssignmentTerminalReceipt(ctx, "other", "managed", 2, h, x.Policy, x.Receipt, good))
+	deny("nonterminal", record(x.Receipt, x.Receipt))
+	bad := good
+	bad.Signature = "invalid"
+	deny("bad signature", record(x.Receipt, bad))
+	badRecord := terminal
+	badRecord.HeadSHA = strings.Repeat("f", 40)
+	deny("wrong head", record(x.Receipt, signed(badRecord)))
+	badRecord = terminal
+	badRecord.AttemptID = "other"
+	deny("wrong attempt", record(x.Receipt, signed(badRecord)))
+	badRecord = terminal
+	badRecord.WorkerID = "other"
+	deny("wrong worker", record(x.Receipt, signed(badRecord)))
+	badRecord = terminal
+	badRecord.FinishedAt = time.Now().UTC().Add(time.Hour)
+	deny("future terminal", record(x.Receipt, signed(badRecord)))
+	badRecord = x.Receipt.Record
+	badRecord.QueuedAt = badRecord.QueuedAt.Add(-time.Second)
+	deny("different original receipt", record(signed(badRecord), good))
+	must(record(x.Receipt, good))
+	deny("terminal receipt replay", record(x.Receipt, good))
+	var receiptState string
+	must(a.QueryRowContext(ctx, "SELECT status FROM worker_dispatch_reservations WHERE worker_id=$1 AND reservation_id='managed'", id).Scan(&receiptState))
+	if receiptState != "dispatched" {
+		t.Fatal("provider receipt released physical capacity")
+	}
 	reg := func(res, resource, lease string) error {
 		return a.RegisterBoundCIArtifact(ctx, id, res, 2, resource, lease)
 	}
