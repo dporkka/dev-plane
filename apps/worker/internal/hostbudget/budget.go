@@ -34,7 +34,7 @@ func (b *Budget) CheckRunStart(ctx context.Context, id string) (bool, string, er
 	}
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	err = exec.CommandContext(probe, b.path, "check", strconv.Itoa(b.gib)).Run()
+	err = runProbe(probe, b.path, "check", strconv.Itoa(b.gib))
 	if err == nil {
 		return true, "", nil
 	}
