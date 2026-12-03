@@ -54,6 +54,9 @@ func (a Artifact) Validate() error {
 
 	results := make(map[string]CheckResult, len(a.Evidence.Checks))
 	for _, result := range a.Evidence.Checks {
+		if err := validateCheckOutcome(result); err != nil {
+			return err
+		}
 		id := strings.TrimSpace(result.ID)
 		if id == "" {
 			return errors.New("verification artifact check result id is required")
@@ -77,7 +80,6 @@ func (a Artifact) Validate() error {
 	}
 	return nil
 }
-
 
 // ParseArtifact decodes and validates a self-contained verification artifact.
 func ParseArtifact(data []byte) (Artifact, error) {
