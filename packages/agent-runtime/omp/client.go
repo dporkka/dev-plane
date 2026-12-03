@@ -193,9 +193,7 @@ func (c *StdioClient) start(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
-		if c.cmd.Process != nil {
-			_ = c.cmd.Process.Kill()
-		}
+		// The constructor's Close owns process termination and reaping.
 		return ctx.Err()
 	case result := <-readyCh:
 		if result.err != nil {
@@ -476,12 +474,6 @@ func (c *StdioClient) Close() error {
 	if c == nil {
 		return nil
 	}
-	if c.stdin != nil {
-		_ = c.stdin.Close()
-	}
-	if c.cmd != nil && c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
-	}
 	c.closeWithError(errors.New("omp stdio client closed"))
 	return nil
 }
@@ -492,6 +484,24 @@ func (c *StdioClient) closeWithError(err error) {
 		c.readErr = err
 		c.errMu.Unlock()
 		close(c.closed)
+
+		// This client owns the direct child. Every shutdown path, including
+		// malformed frames and EOF, must terminate and reap it exactly once.
+		if c.stdin != nil {
+			_ = c.stdin.Close()
+		}
+		if c.cmd != nil && c.cmd.Process != nil {
+			_ = c.cmd.Process.Kill()
+			_ = c.cmd.Wait()
+		} else {
+			// A failed Start may still have opened pipe descriptors.
+			if c.stdout != nil {
+				_ = c.stdout.Close()
+			}
+			if c.stderr != nil {
+				_ = c.stderr.Close()
+			}
+		}
 
 		c.subsMu.Lock()
 		for id, ch := range c.subs {
