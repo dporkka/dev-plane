@@ -16,7 +16,7 @@ func exerciseArtifactRunBinding(t *testing.T, a *DB) {
 	ctx := context.Background()
 	id := fmt.Sprintf("artifact-bind-%d", time.Now().UnixNano())
 	// Stable UUIDs within the dedicated test database, randomized per test.
-	ids := make([]string, 7)
+	ids := make([]string, 8)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012x", (uint64(time.Now().UnixNano())+uint64(i))&0xffffffffffff)
 	}
@@ -99,8 +99,38 @@ func exerciseArtifactRunBinding(t *testing.T, a *DB) {
 	if e := bind(id, "second", 2, h, run2, org, repo, "lease"); e != nil {
 		t.Fatal(e)
 	}
+	// Atomic redemption must leave the reservation reserved on binding failure.
+	run3 := ids[7]
+	exec("INSERT INTO agent_runs(id,task_id,status,execution_lease_token,execution_lease_expires_at) VALUES($1,$2,'running','lease',$3)", run3, task, time.Now().UTC().Add(time.Hour))
+	if e := a.ReserveBoundDispatch(ctx, id, "atomic", 2, h, 1, 1); e != nil {
+		t.Fatal(e)
+	}
+	atomic := func(r, o, p, l string) error {
+		return a.RedeemAndBindArtifactDispatchRun(ctx, id, "atomic", 2, h, r, o, p, l)
+	}
+	reserved := func() {
+		t.Helper()
+		var state string
+		if e := a.QueryRowContext(ctx, "SELECT status FROM worker_dispatch_reservations WHERE worker_id=$1 AND reservation_id='atomic'", id).Scan(&state); e != nil || state != "reserved" {
+			t.Fatalf("atomic rollback: %s %v", state, e)
+		}
+	}
+	deny("atomic wrong tenant", atomic(run3, user, repo, "lease"))
+	reserved()
+	deny("atomic wrong lease", atomic(run3, org, repo, "wrong"))
+	reserved()
+	deny("atomic existing run", atomic(run, org, repo, "lease"))
+	reserved()
+	if e := atomic(run3, org, repo, "lease"); e != nil {
+		t.Fatal(e)
+	}
+	deny("atomic replay", atomic(run3, org, repo, "lease"))
+	var state, boundRun string
+	if e := a.QueryRowContext(ctx, "SELECT d.status,b.run_id FROM worker_dispatch_reservations d JOIN artifact_dispatch_runs b ON b.worker_id=d.worker_id AND b.reservation_id=d.reservation_id WHERE d.worker_id=$1 AND d.reservation_id='atomic'", id).Scan(&state, &boundRun); e != nil || state != "dispatched" || boundRun != run3 {
+		t.Fatalf("atomic outcome %s %s %v", state, boundRun, e)
+	}
 	var count int
-	if e := a.QueryRowContext(ctx, "SELECT COUNT(*) FROM artifact_dispatch_runs WHERE worker_id=$1", id).Scan(&count); e != nil || count != 2 {
+	if e := a.QueryRowContext(ctx, "SELECT COUNT(*) FROM artifact_dispatch_runs WHERE worker_id=$1", id).Scan(&count); e != nil || count != 3 {
 		t.Fatalf("bindings=%d err=%v", count, e)
 	}
 }

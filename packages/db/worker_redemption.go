@@ -198,22 +198,27 @@ func (db *DB) RedeemBoundDispatch(ctx context.Context, id, reservation string, g
 		if err != nil {
 			return err
 		}
-		if w.Mode != scheduler.WorkerReady || w.Generation != generation {
-			return fmt.Errorf("dispatch mode or generation mismatch")
-		}
-		_, o, err := loadBoundInventory(ctx, tx, w)
-		if err != nil {
-			return err
-		}
-		_, primary, fast, err := outstandingWorkerClaims(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		// The outstanding reservation is already counted in these totals.
-		if err = w.Admit(o, boundPolicy(false), time.Now().UTC(), primary, fast); err != nil {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, `UPDATE worker_dispatch_reservations SET status='dispatched' WHERE worker_id=$1 AND reservation_id=$2 AND generation=$3 AND status='reserved' AND not_after_ms>$4 AND EXISTS (SELECT 1 FROM worker_dispatch_bindings b WHERE b.worker_id=$1 AND b.reservation_id=$2 AND b.command_sha256=$5)`, id, reservation, generation, time.Now().UTC().UnixMilli(), digest)
-		return requireWorkerMutation(res, err)
+		return redeemBoundDispatchLocked(ctx, tx, w, reservation, generation, digest)
 	})
+}
+
+func redeemBoundDispatchLocked(ctx context.Context, tx *sql.Tx, w scheduler.WorkerLifecycle, reservation string, generation uint64, digest string) error {
+	id := w.WorkerID
+	if w.Mode != scheduler.WorkerReady || w.Generation != generation {
+		return fmt.Errorf("dispatch mode or generation mismatch")
+	}
+	_, o, err := loadBoundInventory(ctx, tx, w)
+	if err != nil {
+		return err
+	}
+	_, primary, fast, err := outstandingWorkerClaims(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	// The outstanding reservation is already counted in these totals.
+	if err = w.Admit(o, boundPolicy(false), time.Now().UTC(), primary, fast); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE worker_dispatch_reservations SET status='dispatched' WHERE worker_id=$1 AND reservation_id=$2 AND generation=$3 AND status='reserved' AND not_after_ms>$4 AND EXISTS (SELECT 1 FROM worker_dispatch_bindings b WHERE b.worker_id=$1 AND b.reservation_id=$2 AND b.command_sha256=$5)`, id, reservation, generation, time.Now().UTC().UnixMilli(), digest)
+	return requireWorkerMutation(res, err)
 }
