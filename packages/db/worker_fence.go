@@ -55,6 +55,9 @@ func (db *DB) TransitionWorker(ctx context.Context, id string, next scheduler.Wo
 		if err != nil {
 			return err
 		}
+		if err := requireLegacyWorker(ctx, tx, id); err != nil {
+			return err
+		}
 		count, _, _, err := outstandingWorkerClaims(ctx, tx, id)
 		if err != nil {
 			return err
@@ -83,6 +86,9 @@ func (db *DB) ReserveWorkerDispatch(ctx context.Context, id, reservation string,
 		if err != nil {
 			return err
 		}
+		if err := requireLegacyWorker(ctx, tx, id); err != nil {
+			return err
+		}
 		_, heldPrimary, heldFast, err := outstandingWorkerClaims(ctx, tx, id)
 		if err != nil {
 			return err
@@ -109,6 +115,9 @@ func (db *DB) StartWorkerDispatch(ctx context.Context, id, reservation string, g
 	return db.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		w, err := lockWorker(ctx, tx, id)
 		if err != nil {
+			return err
+		}
+		if err := requireLegacyWorker(ctx, tx, id); err != nil {
 			return err
 		}
 		if w.Mode != scheduler.WorkerReady || w.Generation != generation {
