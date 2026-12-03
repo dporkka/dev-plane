@@ -121,9 +121,7 @@ func exerciseArtifactRunBinding(t *testing.T, a *DB) {
 	reserved()
 	deny("atomic existing run", atomic(run, org, repo, "lease"))
 	reserved()
-	if e := atomic(run3, org, repo, "lease"); e != nil {
-		t.Fatal(e)
-	}
+	exerciseAssignmentRedemptionHTTP(t, a, id, run3, org, repo, h, reserved)
 	deny("atomic replay", atomic(run3, org, repo, "lease"))
 	var state, boundRun string
 	if e := a.QueryRowContext(ctx, "SELECT d.status,b.run_id FROM worker_dispatch_reservations d JOIN artifact_dispatch_runs b ON b.worker_id=d.worker_id AND b.reservation_id=d.reservation_id WHERE d.worker_id=$1 AND d.reservation_id='atomic'", id).Scan(&state, &boundRun); e != nil || state != "dispatched" || boundRun != run3 {
