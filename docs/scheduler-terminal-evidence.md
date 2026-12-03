@@ -1,0 +1,13 @@
+# Durable signed terminal provider evidence
+
+Draft successor to #288 exact head 0d2b902abbc97705aac12f194ed4faa9673b32c4. Preserves migrations 028–030 and all predecessor evidence. Migration 031 creates an immutable-by-API, one-per-assignment terminal evidence record, with rollback protection against nonempty history. RecordAssignmentTerminalReceipt is controller-only; it verifies the original signed assigned observation against the stored assignment receipt hash, verifies a signed successful terminal observation under the same trusted policy, binds the worker, generation, command, consumed assignment and durable ownership, pins the attempt and head, and rejects inconsistent lifecycle timestamps or future finish. Raw signed observations and terminal digest are stored for later readback. No worker-supplied policy is trusted.
+
+This is evidence ingestion, not workload termination authority. It deliberately leaves the dispatch reserved as dispatched, and does not change RunLeaseManager state, allow maintenance, record physical removal, or grant deletion. Failed, canceled and ambiguous jobs remain unresolved. Qualification fixture retains its explicit test-only terminal status simulation from #288 after verifying the receipt does not release capacity. Production requires independently authenticated host process termination, durable verified receipt reconciliation, resource kind and identity proof, cross-system crash/allocator fencing, dedicated least-privilege database roles and mixed-version enforcement. Direct SQL or old binary access is not addressed. No real CI issuer/listener or scheduler integration is activated.
+
+Qualification: missing-method RED; focused SQLite and schema parity; actual PostgreSQL 18.6 full DB 59 top-level passes, worker 90 passes including bound PostgreSQL local execution, three live external-service tests skipped, vet passed. New assertions reject wrong worker/head/attempt, invalid signature, future/nonterminal and mismatched original receipt, replay; prove successful evidence ingestion does not complete dispatch. No separate 031 downgrade regression yet. Test cluster stopped normally, no existing database or volume touched.
+Workspace /home/davidporkka/dev-plane-terminal-evidence-20261203.miiNHM
+RED ecbd212bdce8bf752ec71c2a7dc0e3cd185ce16cc035a21cf73ed9e6fbe5604b
+SQLite e9cea13edb5d335afd33a8887bdfbfe8305061c98bfd82f83f00f76febed658a
+DB GREEN e3b0cae1fccf22b34542ec335591878179c0d3db922a5b67fd4ef20f009f5a0d
+Worker GREEN 7f22304f101300de4b63ae33444134eae9abd8d63f3bd25110ecfac2bc499d46
+Independent review and protected integration remain required.
