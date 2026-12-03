@@ -16,7 +16,7 @@ func exerciseArtifactRunBinding(t *testing.T, a *DB) {
 	ctx := context.Background()
 	id := fmt.Sprintf("artifact-bind-%d", time.Now().UnixNano())
 	// Stable UUIDs within the dedicated test database, randomized per test.
-	ids := make([]string, 8)
+	ids := make([]string, 9)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012x", (uint64(time.Now().UnixNano())+uint64(i))&0xffffffffffff)
 	}
@@ -131,6 +131,9 @@ func exerciseArtifactRunBinding(t *testing.T, a *DB) {
 	if e := a.QueryRowContext(ctx, "SELECT COUNT(*) FROM artifact_dispatch_runs WHERE worker_id=$1", id).Scan(&count); e != nil || count != 3 {
 		t.Fatalf("bindings=%d err=%v", count, e)
 	}
+	run4 := ids[8]
+	exec("INSERT INTO agent_runs(id,task_id,status,execution_lease_token,execution_lease_expires_at) VALUES($1,$2,'running','lease',$3)", run4, task, time.Now().UTC().Add(time.Hour))
+	exerciseDurableAssignment(t, a, id, run4, org, repo, h)
 }
 func TestArtifactDispatchBindingSQLite(t *testing.T) {
 	a, e := New("file:" + filepath.Join(t.TempDir(), "artifact.db"))
