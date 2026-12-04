@@ -161,3 +161,25 @@ func TestNuggitSnapshotPostgres(t *testing.T) {
 		t.Fatalf("invented historical events %d %v", count, e)
 	}
 }
+
+// Persisted v1 identities must survive refactors of the canonical encoder.
+func TestNuggitSnapshotV1GoldenVector(t *testing.T) {
+	c := snapshotFixture()
+	c.PriorCursor = 9007199254740993
+	c.RetainedFrom = 9007199254740995
+	c.Sequence = ^uint64(0)
+	c.Refs[0].Name = "refs/heads/release\"candidate"
+	const wantPayload = `{"Version":"nuggit-baseline-v1","Scope":{"Instance":"forge-a","Repository":"acme/app","Tenant":"tenant-a"},"PriorCursor":"9007199254740993","RetainedFrom":"9007199254740995","Sequence":"18446744073709551615","ManifestSHA256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Refs":[{"Name":"refs/heads/release\"candidate","OID":"1111111111111111111111111111111111111111"},{"Name":"refs/tags/v1","OID":"2222222222222222222222222222222222222222"}]}`
+	const wantDigest = "50d3f42c03e08c32e9ab2fb87ced069382c79c39f92f2e244005c8305fc27316"
+	payload, digest, err := c.canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) != wantPayload || digest != wantDigest {
+		t.Fatalf("v1 identity drift: payload=%s digest=%s", payload, digest)
+	}
+	c.Refs[0], c.Refs[1] = c.Refs[1], c.Refs[0]
+	if got, err := c.Digest(); err != nil || got != wantDigest {
+		t.Fatalf("permutation changed v1 identity: %s %v", got, err)
+	}
+}
