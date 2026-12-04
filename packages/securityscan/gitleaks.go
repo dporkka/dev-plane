@@ -3,6 +3,7 @@ package securityscan
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,7 +51,7 @@ func (s *GitleaksScanner) Scan(ctx context.Context, req ScanRequest) (result *Sc
 	defer func() {
 		if err := os.RemoveAll(privateDir); err != nil {
 			result = nil
-			scanErr = fmt.Errorf("remove private scanner directory: %w", err)
+			scanErr = errors.Join(scanErr, fmt.Errorf("remove private scanner directory: %w", err))
 		}
 	}()
 	reportPath := filepath.Join(privateDir, "report.json")
