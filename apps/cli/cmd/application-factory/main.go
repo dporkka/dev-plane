@@ -219,6 +219,24 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(result)
 	}
+	if len(args) == 3 && args[0] == "resolve-private-source" {
+		policy, err := sourcePolicyFile(args[1])
+		if err != nil {
+			return err
+		}
+		dir, err := resolvePrivateSource(context.Background(), policy, githubSourceAPI{}, args[2])
+		if err != nil {
+			return err
+		}
+		if _, err = fmt.Fprintln(out, dir); err != nil {
+			if cleanupErr := os.RemoveAll(dir); cleanupErr != nil {
+				return errors.Join(err, cleanupErr)
+			}
+			return err
+		}
+		return nil
+	}
+
 	if len(args) == 5 && args[0] == "handoff" {
 		receipt, err := openReceipt(args[1])
 		if err != nil {
@@ -253,7 +271,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan | registry | capabilities | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha>")
+		return fmt.Errorf("usage: application-factory plan | registry | capabilities | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <private-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {

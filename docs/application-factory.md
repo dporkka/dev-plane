@@ -39,8 +39,8 @@ go run ./cmd/application-factory registry
 go run ./cmd/application-factory generate /path/to/existing/trusted/workspace-parent < ../../docs/examples/application-factory-go.json
 ```
 
-Generation is deliberately limited to Go, PostgreSQL, no UI, no additional
-capabilities, and a local deployment plan. Other combinations remain valid
+Generation is deliberately limited to Go, PostgreSQL, either no UI or the
+public Syntyr starter, no additional capabilities, and a local deployment plan. Other combinations remain valid
 for planning but fail closed for generation before creating a workspace.
 Go generation also rejects reserved module path names (con, prn, aux, nul,
 com1–com9 and lpt1–lpt9) before creating a workspace.
@@ -63,9 +63,9 @@ repository protocol versions are separate contracts, all initially v1. The recei
 status is always pending. The generated repository contract requests
 independent exact-head review and uses existing Dev Plane verification
 profiles; the generator does not fabricate a verifier EvidenceBundle.
-The Go service is a compilable loopback-only health endpoint with an unapplied
+The Go service is a compilable loopback-only service with an unapplied
 bootstrap migration, not a functional multitenant application. Ferrakit,
-Syntyr, capability adapters, domain modeling and NuLang Cloud execution
+premium UI, capability adapters, domain modeling and NuLang Cloud execution
 remain unavailable pending separately verified integrations.
 
 ## Qualification handoff
@@ -115,3 +115,84 @@ Private or premium code must remain in the entitled checkout or private
 artifact store; a public registry may expose only approved public metadata.
 The handoff currently covers the embedded Go scaffold, not arbitrary external
 provider content or deployed applications.
+
+
+### Public Syntyr adapter
+
+```sh
+cd apps/cli
+go run ./cmd/application-factory generate /path/to/trusted-parent < ../../docs/examples/application-factory-syntyr.json
+```
+
+The Go backend provider 1.0.0 remains byte-compatible for headless plans.
+A Syntyr plan selects Go provider 1.1.0 and the public Syntyr CSS
+0.3.0-alpha.5 provider. The exact public MIT export and its license are
+vendored without substitution, with repository commit/tree/blob and SHA-256
+provenance recorded in the generated web/SYNTYR-PROVENANCE.json. The
+application embeds the page and stylesheet, with no CDN or remote runtime
+dependency. The landing page shows actual foundation status and disabled
+form examples, not working CRUD, identity, or database functionality.
+Only the two explicit UI routes and health endpoint are served; no file
+server exposes the checkout. The receipt and exact-commit handoff cover
+these files as part of the original root commit.
+
+Use the authenticated GitHub CLI to recheck the reviewed source pins with
+`bash scripts/verify-factory-syntyr-source.sh` from the repository root.
+The check is read-only, refuses private or non-MIT sources, and compares
+the fixed public commit, tree, export, license and package metadata with
+the vendored content. It never downloads private or premium source.
+Changing the pinned revision requires explicit review and a new provider
+version. This is not a general external provider resolver or entitlement
+service.
+
+### Private Ferrakit scaffold source resolution (operator-only)
+
+```sh
+cd apps/cli
+go run ./cmd/application-factory resolve-private-source /path/to/private-policy.json /path/to/private-parent
+```
+
+The operator supplies a trusted local policy outside the application manifest.
+It is a **local source-read authorization**, not a Syntyr Pro entitlement,
+a signed central policy, or a production admission token. Keep the policy
+outside public repositories. Use canonical JSON in this field order:
+
+```json
+{
+  "version": 1,
+  "provider": "ferrakit",
+  "repository": "owner/private-foundation",
+  "repository_id": 123,
+  "principal": "authorized-operator",
+  "principal_id": 456,
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "license": "MIT",
+  "entitlement": "private-source-read",
+  "files": [
+    {
+      "path": "scaffolds/example/resource.rs",
+      "blob": "cccccccccccccccccccccccccccccccccccccccc",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ]
+}
+```
+
+Replace every illustrative identity and hash with an explicitly approved
+immutable pin. The resolver uses the existing authenticated GitHub CLI
+session on github.com, verifies the principal and numeric repository
+identity, read permission, private visibility, and MIT license classification,
+then verifies the exact commit/tree and each allowlisted regular file's Git
+blob ID and SHA-256. License classification is not a substitute for license
+review. It refuses truncated trees, unsafe paths, premium policies, duplicate
+pins, nonregular files, and oversized responses. Each blob is at most 256 KiB,
+with a 1 MiB aggregate cap and at most sixteen files. The operator selects a
+trusted, nonsymlink 0700 parent outside ordinary Git worktrees. Use a local
+filesystem controlled by the operator, not a shared or attacker-writable
+ancestor. No private code is stored in the public registry. Output is a private
+workspace containing 0600 files and a local provenance receipt, with only the
+workspace path printed. Do not commit or distribute that private output.
+The resolver never executes or compiles acquired code. Private source
+acquisition is not provider qualification. Ferrakit generation and premium
+entitlement validation remain separate, unimplemented boundaries.

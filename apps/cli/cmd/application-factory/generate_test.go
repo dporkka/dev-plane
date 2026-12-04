@@ -57,7 +57,6 @@ func TestGenerateRejectsUnreadyProviderBeforeWriting(t *testing.T) {
 	for _, manifest := range []string{
 		valid,
 		strings.Replace(scaffoldManifest, `"go"`, `"rust"`, 1),
-		strings.Replace(scaffoldManifest, `"none"`, `"syntyr"`, 1),
 		strings.Replace(scaffoldManifest, `"local"`, `"nulang-cloud"`, 1),
 		strings.Replace(scaffoldManifest, `"deployment":"local"`, `"deployment":"local","capabilities":["identity"]`, 1),
 	} {
