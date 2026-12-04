@@ -147,7 +147,7 @@ func TestPrivateSourcePolicyFileRejectsUnknownDuplicateAndPremium(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := privateParent(t)
+	dir := t.TempDir()
 	f := filepath.Join(dir, "policy.json")
 	for _, bad := range [][]byte{
 		bytes.Replace(raw, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1),
