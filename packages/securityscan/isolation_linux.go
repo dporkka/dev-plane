@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const maxSnapshotBytes = 64 << 20
@@ -250,6 +251,14 @@ func validSHA256(s string) bool {
 func NewHostScannerCatalog(entries []HostScannerEntry) (*HostScannerCatalog, error) {
 	c := &HostScannerCatalog{entries: make(map[string]HostScannerEntry, len(entries))}
 	for _, e := range entries {
+		if !utf8.ValidString(e.Name) || !utf8.ValidString(e.ExecutablePath) {
+			return nil, errors.New("scanner command identity must be UTF-8")
+		}
+		for _, arg := range e.Args {
+			if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+				return nil, errors.New("scanner argument must be valid UTF-8 without NUL")
+			}
+		}
 		if e.Name == "" || len(e.Name) > 128 || strings.ContainsAny(e.Name, "/\\:\x00\r\n\t ") || !filepath.IsAbs(e.ExecutablePath) || !validSHA256(e.ExecutableSHA256) || !validSHA256(e.ProvenanceSHA256) || e.Timeout <= 0 || e.Timeout > 10*time.Minute || len(e.Args) > 128 {
 			return nil, errors.New("invalid host scanner entry")
 		}
@@ -314,6 +323,9 @@ func validateStaticScanner(payload []byte) error {
 	for _, p := range f.Progs {
 		if p.Type == elf.PT_INTERP {
 			return errors.New("scanner interpreter is not allowed")
+		}
+		if p.Type == elf.PT_DYNAMIC {
+			return errors.New("scanner dynamic segment is not allowed")
 		}
 	}
 	libs, err := f.ImportedLibraries()

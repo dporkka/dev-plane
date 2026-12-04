@@ -53,6 +53,11 @@ func TestSecurityScanEvidenceBindsSignedArtifactAndTrustedInputs(t *testing.T) {
 		}
 		scoped := manifest
 		scoped.Inputs.TenantID = "tenant-a"
+		pinned := policy
+		pinned.Inputs.TenantID = "tenant-a"
+		if VerifyTenantSecurityScanEvidence(valid, raw, report, pinned, now) == nil {
+			t.Fatal("signed unscoped manifest accepted with valid tenant pin")
+		}
 		b := encode(scoped)
 		r := signed(b)
 		p := policy
@@ -137,5 +142,13 @@ func TestSecurityCacheIdentityRequiresTenantAndExactInputs(t *testing.T) {
 	p.TenantID = ""
 	if _, e := SecurityScanCacheKey(p); e == nil {
 		t.Fatal("missing tenant admitted")
+	}
+}
+
+func TestSecurityCacheRejectsInvalidUTF8Identity(t *testing.T) {
+	d := strings.Repeat("a", 64)
+	p := SecurityScanInputs{TenantID: "tenant\xff", Repository: "dporkka/dev-plane", HeadSHA: strings.Repeat("b", 40), TreeSHA: strings.Repeat("c", 40), Scanner: "osv-scanner", ExecutableSHA256: d, DatabaseSHA256: d, PolicySHA256: d, ConfigSHA256: d, InputSHA256: d}
+	if _, err := SecurityScanCacheKey(p); err == nil {
+		t.Fatal("noncanonical tenant identity accepted")
 	}
 }

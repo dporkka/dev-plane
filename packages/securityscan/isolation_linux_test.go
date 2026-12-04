@@ -180,3 +180,37 @@ func TestStaticScannerRejectsScriptAndInterpreter(t *testing.T) {
 		t.Fatalf("interpreter not explicitly rejected: %v", err)
 	}
 }
+
+func TestStaticScannerRejectsSectionlessDynamicSegment(t *testing.T) {
+	payload := make([]byte, 152)
+	copy(payload, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	binary.LittleEndian.PutUint16(payload[16:], 2)
+	binary.LittleEndian.PutUint16(payload[18:], 62)
+	binary.LittleEndian.PutUint32(payload[20:], 1)
+	binary.LittleEndian.PutUint64(payload[32:], 64)
+	binary.LittleEndian.PutUint16(payload[52:], 64)
+	binary.LittleEndian.PutUint16(payload[54:], 56)
+	binary.LittleEndian.PutUint16(payload[56:], 1)
+	binary.LittleEndian.PutUint16(payload[58:], 64)
+	binary.LittleEndian.PutUint32(payload[64:], 2)
+	binary.LittleEndian.PutUint64(payload[72:], 120)
+	binary.LittleEndian.PutUint64(payload[96:], 32)
+	binary.LittleEndian.PutUint64(payload[104:], 32)
+	binary.LittleEndian.PutUint64(payload[120:], 1)
+	binary.LittleEndian.PutUint64(payload[128:], 1)
+	if err := validateStaticScanner(payload); err == nil {
+		t.Fatal("sectionless PT_DYNAMIC accepted")
+	}
+}
+
+func TestHostCatalogRejectsNoncanonicalCommandStrings(t *testing.T) {
+	d := strings.Repeat("a", 64)
+	entry := HostScannerEntry{Name: "scanner", License: "MIT", ExecutablePath: "/opt/scanner", ExecutableSHA256: d, ProvenanceSHA256: d, Timeout: time.Minute}
+	for _, change := range []func(*HostScannerEntry){func(e *HostScannerEntry) { e.Args = []string{"bad\xff"} }, func(e *HostScannerEntry) { e.ExecutablePath = "/opt/bad\xff" }, func(e *HostScannerEntry) { e.Name = "bad\xff" }, func(e *HostScannerEntry) { e.Args = []string{"bad\x00"} }} {
+		e := entry
+		change(&e)
+		if _, err := NewHostScannerCatalog([]HostScannerEntry{e}); err == nil {
+			t.Fatal("noncanonical command accepted")
+		}
+	}
+}

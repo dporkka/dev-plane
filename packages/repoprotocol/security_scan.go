@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"unicode/utf8"
 )
 
 const SecurityScanManifestName = "security-scan-manifest.json"
@@ -91,6 +92,9 @@ func VerifySecurityScanEvidence(receipt RemoteCIReceipt, manifestBytes, report [
 // SecurityScanCacheKey scopes content identity to a tenant and exact scan
 // inputs. It is not authorization to reuse a result or a signed attempt.
 func SecurityScanCacheKey(p SecurityScanInputs) (string, error) {
+	if !utf8.ValidString(p.TenantID) || !utf8.ValidString(p.Repository) || !utf8.ValidString(p.Scanner) {
+		return "", errors.New("noncanonical security scan cache identity")
+	}
 	if !validateCIName(p.TenantID) || !validateCIName(p.Repository) || !validateCIName(p.Scanner) || (!validHexDigest(p.HeadSHA, 40) && !validHexDigest(p.HeadSHA, 64)) || !validHexDigest(p.TreeSHA, len(p.HeadSHA)) {
 		return "", errors.New("invalid cache scope or source identity")
 	}
