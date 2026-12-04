@@ -69,7 +69,7 @@ func ParseNuggitRefBatch(r *http.Request, secret, expectedRepository string) ([]
 	if r == nil || r.Body == nil || r.Method != http.MethodPost || secret == "" || expectedRepository == "" {
 		return nil, errors.New("invalid Nuggit receiver configuration or request")
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	signatures := r.Header.Values("X-Walgit-Signature")
 	deliveries := r.Header.Values("X-Walgit-Delivery")
 	if len(signatures) != 1 || len(deliveries) != 1 {
@@ -137,7 +137,7 @@ func validNuggitOID(s string) bool {
 		return false
 	}
 	for _, c := range s {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}

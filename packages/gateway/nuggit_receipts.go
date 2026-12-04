@@ -36,7 +36,7 @@ func IngestNuggitBatch(ctx context.Context, db *sql.DB, r *http.Request, secret 
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var bound string
 	if err = tx.QueryRowContext(ctx, `SELECT tenant FROM nuggit_pilot.bindings WHERE instance=$1 AND repository=$2`, scope.Instance, scope.Repository).Scan(&bound); err != nil {
 		return 0, err
