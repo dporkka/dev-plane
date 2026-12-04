@@ -58,6 +58,43 @@ class AdvisoryPlanTests(unittest.TestCase):
         self.assertEqual(len(report['proofs']),2)
         self.assertEqual({p.name:p.read_bytes() for p in self.inv.iterdir()},original)
 
+    def test_real_ancestry_never_overrides_negative_or_stale_dependency_evidence(self):
+        from pr_queue_schedule import main as schedule_main
+
+        parent, child = self.nodes[:2]
+        parent['draft'] = child['draft'] = False
+        child.update(base=parent['head_branch'], base_sha=parent['head'],
+                     parents=[parent['number']])
+        self.write_inventory()
+        for label, parent_sha, verified, expected in (
+            ('negative', parent['head'], False, 'reconcile-divergence'),
+            ('stale', 'f'*40, True, 'verify-ancestry'),
+        ):
+            with self.subTest(evidence=label):
+                evidence = dict(repo=REPO, parent=parent['number'],
+                                child=child['number'], parent_sha=parent_sha,
+                                child_sha=child['head'], verified_ancestor=verified)
+                (self.inv/'priority-ancestry.json').write_text(json.dumps([evidence]))
+                original = {p.name:p.read_bytes() for p in self.inv.iterdir()}
+                baseline = self.root/('baseline-'+label)
+                baseline.mkdir()
+                schedule_main(self.inv, baseline)
+                out = self.root/('advisory-'+label)
+                summary = build_advisory_plan(self.inv, [(REPO, self.checkout)], out)
+                self.assertFalse(summary['mutation_authorized'])
+                self.assertEqual((out/'integration-plan.json').read_bytes(),
+                                 (baseline/'integration-plan.json').read_bytes())
+                plan = json.loads((out/'integration-plan.json').read_text())
+                ordered = {row['number']:row for row in plan['repositories'][0]['ordered']}
+                self.assertEqual(ordered[child['number']]['action'], expected)
+                report = json.loads((out/'acme__example.duplicates.json').read_text())
+                self.assertIn(dict(repo=REPO, parent=parent['number'],
+                                   child=child['number'], parent_sha=parent['head'],
+                                   child_sha=child['head'], verified_ancestor=True),
+                              report['proofs'])
+                self.assertEqual({p.name:p.read_bytes() for p in self.inv.iterdir()},
+                                 original)
+
     def test_missing_objects_no_completed_plan_or_summary(self):
         self.nodes[1]['head']='f'*40
         self.write_inventory()
