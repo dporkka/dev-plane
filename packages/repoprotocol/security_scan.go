@@ -14,6 +14,7 @@ const SecurityScanManifestName = "security-scan-manifest.json"
 // not from an agent-supplied manifest. Use an explicit digest of an empty
 // database/config when not applicable; absent digests never qualify.
 type SecurityScanInputs struct {
+	TenantID         string `json:"tenant_id,omitempty"`
 	Repository       string `json:"repository"`
 	HeadSHA          string `json:"head_sha"`
 	TreeSHA          string `json:"tree_sha"`
@@ -85,4 +86,32 @@ func VerifySecurityScanEvidence(receipt RemoteCIReceipt, manifestBytes, report [
 		return errors.New("security scan report digest mismatch")
 	}
 	return nil
+}
+
+// SecurityScanCacheKey scopes content identity to a tenant and exact scan
+// inputs. It is not authorization to reuse a result or a signed attempt.
+func SecurityScanCacheKey(p SecurityScanInputs) (string, error) {
+	if !validateCIName(p.TenantID) || !validateCIName(p.Repository) || !validateCIName(p.Scanner) || (!validHexDigest(p.HeadSHA, 40) && !validHexDigest(p.HeadSHA, 64)) || !validHexDigest(p.TreeSHA, len(p.HeadSHA)) {
+		return "", errors.New("invalid cache scope or source identity")
+	}
+	for _, d := range []string{p.ExecutableSHA256, p.DatabaseSHA256, p.PolicySHA256, p.ConfigSHA256, p.InputSHA256} {
+		if !validHexDigest(d, 64) {
+			return "", errors.New("invalid cache input digest")
+		}
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(append([]byte("dev-plane/security-scan-cache/v1\x00"), raw...))
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// VerifyTenantSecurityScanEvidence additionally requires a trusted tenant
+// scope. Never use a legacy unscoped receipt for cross-tenant cache reuse.
+func VerifyTenantSecurityScanEvidence(receipt RemoteCIReceipt, manifestBytes, report []byte, policy SecurityScanPolicy, now time.Time) error {
+	if _, err := SecurityScanCacheKey(policy.Inputs); err != nil {
+		return err
+	}
+	return VerifySecurityScanEvidence(receipt, manifestBytes, report, policy, now)
 }
