@@ -17,7 +17,8 @@ import (
 // DB wraps sql.DB with driver information and driver-aware helpers.
 type DB struct {
 	*sql.DB
-	Driver string // "sqlite" or "postgres"
+	Driver              string // "sqlite" or "postgres"
+	scopedDispatchLocks bool
 }
 
 // New creates a new DB instance by auto-detecting the database type from the URL.

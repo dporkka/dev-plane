@@ -58,12 +58,7 @@ func (db *DB) lockArtifactRun(ctx context.Context, tx *sql.Tx, b boundArtifactRu
 	if e = requireWorkerMutation(res, e); e != nil {
 		return e
 	}
-	scope := `SELECT t.id FROM agent_runs ar JOIN tasks t ON t.id=ar.task_id JOIN projects p ON p.id=t.project_id JOIN repositories r ON r.id=t.repository_id AND r.project_id=p.id JOIN organizations o ON o.id=p.organization_id WHERE ar.id=$1 AND o.id=$2 AND r.id=$3 AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND r.deleted_at IS NULL AND o.deleted_at IS NULL`
-	if db.Driver == "postgres" {
-		scope += " FOR SHARE OF t,p,r,o"
-	}
-	var task string
-	return tx.QueryRowContext(ctx, scope, b.run, b.org, b.repo).Scan(&task)
+	return db.lockDispatchTenantScope(ctx, tx, b.run, b.org, b.repo)
 }
 func (db *DB) RegisterBoundCIArtifact(ctx context.Context, worker, reservation string, g uint64, resource, lease string) error {
 	if !validArtifactIdentity(resource) || lease == "" || g == 0 || g > math.MaxInt64 {
