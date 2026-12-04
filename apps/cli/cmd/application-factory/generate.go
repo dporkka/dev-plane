@@ -77,6 +77,11 @@ func generate(in io.Reader, parent string) (GenerationReceipt, error) {
 	if err != nil {
 		return GenerationReceipt{}, err
 	}
+	// The manifest slug is also a Go module path element. Go rejects
+	// reserved Windows device names even on other operating systems.
+	if reservedGoModuleName(p.Name) {
+		return GenerationReceipt{}, fmt.Errorf("application name is a reserved Go module path element: %s", p.Name)
+	}
 	planBytes, err := json.Marshal(p)
 	if err != nil {
 		return GenerationReceipt{}, err
@@ -173,4 +178,12 @@ func generate(in io.Reader, parent string) (GenerationReceipt, error) {
 	r.Workspace = workspace
 	complete = true
 	return r, nil
+}
+
+func reservedGoModuleName(name string) bool {
+	switch name {
+	case "con", "prn", "aux", "nul":
+		return true
+	}
+	return len(name) == 4 && (strings.HasPrefix(name, "com") || strings.HasPrefix(name, "lpt")) && name[3] >= '1' && name[3] <= '9'
 }

@@ -4,11 +4,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"sort"
+	"syscall"
 )
 
 const maxManifestBytes = 64 * 1024
@@ -182,7 +185,13 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(receipt)
+		if err := enc.Encode(receipt); err != nil {
+			if cleanupErr := os.RemoveAll(receipt.Workspace); cleanupErr != nil {
+				return errors.Join(err, fmt.Errorf("remove generated workspace %s: %w", receipt.Workspace, cleanupErr))
+			}
+			return err
+		}
+		return nil
 	}
 	if len(args) == 1 && args[0] == "registry" {
 		return json.NewEncoder(out).Encode(providerRegistry())
@@ -200,6 +209,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 }
 
 func main() {
+	// Convert a closed stdout pipe into a write error so run can clean up.
+	signal.Ignore(syscall.SIGPIPE)
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
