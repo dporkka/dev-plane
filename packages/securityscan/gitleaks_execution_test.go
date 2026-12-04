@@ -37,3 +37,38 @@ func TestGitleaksExecutionSafety(t *testing.T) {
 		})
 	}
 }
+
+func TestGitleaksCleanupFailureIsNotSuccessful(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission-denied fixture requires a non-root process")
+	}
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Cleanup(func() {
+		paths, err := filepath.Glob(filepath.Join(dir, "gitleaks-private-*", "locked"))
+		if err != nil {
+			t.Error(err)
+		}
+		for _, path := range paths {
+			if err := os.Chmod(path, 0700); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	bin := filepath.Join(dir, "scanner")
+	script := `#!/bin/sh
+set -eu
+while [ $# -gt 0 ]; do if [ "$1" = --report-path ]; then shift; report=$1; fi; shift; done
+printf '[]' > "$report"
+mkdir "$TMPDIR/locked"
+touch "$TMPDIR/locked/file"
+chmod 500 "$TMPDIR/locked"
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := (&GitleaksScanner{binary: bin}).Scan(context.Background(), ScanRequest{WorkspacePath: dir})
+	if result != nil || err == nil || !strings.Contains(err.Error(), "remove private scanner directory") {
+		t.Fatalf("cleanup failure must fail scan: result=%v, err=%v", result, err)
+	}
+}
