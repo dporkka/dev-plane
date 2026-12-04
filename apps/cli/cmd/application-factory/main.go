@@ -179,6 +179,20 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 && args[0] == "lifecycle" {
+		baseline, err := openReceipt(args[1])
+		if err != nil {
+			return fmt.Errorf("open baseline manifest: %w", err)
+		}
+		defer baseline.Close()
+		result, err := lifecycle(baseline, in)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(result)
+	}
 	if len(args) == 5 && args[0] == "handoff" {
 		receipt, err := openReceipt(args[1])
 		if err != nil {
@@ -213,7 +227,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan | registry | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha>")
+		return fmt.Errorf("usage: application-factory plan | registry | lifecycle <baseline-manifest> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha>")
 	}
 	p, err := plan(in)
 	if err != nil {
