@@ -12,8 +12,9 @@ const tracked = new Set(execFileSync('git', ['ls-files'], {encoding:'utf8'}).tri
 test('worker builder uses the workspace toolchain without automatic downloads', () => {
   const toolchain = workspace.match(/^toolchain go(\S+)$/m)?.[1];
   assert.ok(toolchain);
-  assert.match(builder, new RegExp('^golang:' + toolchain.replaceAll('.', '\\.') + '-alpine AS builder'));
+  assert.match(builder, new RegExp('^docker[.]io/library/golang:' + toolchain.replaceAll('.', '\\.') + '-alpine AS builder'));
   assert.match(builder, /^ENV GOTOOLCHAIN=local$/m);
+  assert.match(dockerfile, /^FROM docker[.]io\/library\/alpine:latest$/m);
 });
 
 test('worker builder copies all workspace modules with source before compiling', () => {

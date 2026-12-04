@@ -10,7 +10,7 @@
 # ------------------------------------------------------------------------------
 # Stage 1: Build
 # ------------------------------------------------------------------------------
-FROM golang:1.26.8-alpine AS builder
+FROM docker.io/library/golang:1.26.8-alpine AS builder
 ENV GOTOOLCHAIN=local
 
 # Workspace includes every checked-in Go module, including the API package
@@ -29,7 +29,7 @@ RUN mkdir -p /out && CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="-s -w
 # ------------------------------------------------------------------------------
 # Stage 2: Runtime
 # ------------------------------------------------------------------------------
-FROM alpine:latest
+FROM docker.io/library/alpine:latest
 
 # Install runtime dependencies
 RUN apk --no-cache add ca-certificates curl
