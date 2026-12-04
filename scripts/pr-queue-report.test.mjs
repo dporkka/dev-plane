@@ -327,6 +327,8 @@ test('portfolio advisory keeps required checks and inventory intact', async () =
   const get = async path => {
     if (path.includes('/compare/')) return {status:'ahead',behind_by:0,ahead_by:1,merge_base_commit:{sha:a}};
     if (path.includes('/pulls?')) return pulls;
+    if (path.endsWith('/pulls/1')) return pulls[0];
+    if (path.endsWith('/pulls/2')) return pulls[1];
     if (path.includes('/check-runs')) return {total_count:1,check_runs:[{name:'required',status:'completed',conclusion:'failure'}]};
     if (path.endsWith('/status?per_page=100')) return {total_count:0,statuses:[]};
     throw Error('unexpected path');
@@ -362,4 +364,55 @@ test('CLI accepts an explicit local nomination file and rejects invalid JSON bef
     assert.match(run.stderr,/Invalid successor nomination file/);
     assert.equal(run.stdout,'');
   } finally { rmSync(d,{recursive:true,force:true}); }
+});
+
+test('CLI rejects a named pipe promptly instead of blocking on open', async () => {
+  if (process.platform !== 'linux') return;
+  const {spawnSync} = await import('node:child_process');
+  const {mkdtempSync,rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {fileURLToPath} = await import('node:url');
+  const d = mkdtempSync(join(tmpdir(),'pr-fifo-'));
+  try {
+    const f = join(d,'fifo');
+    assert.equal(spawnSync('mkfifo',[f]).status,0);
+    const run=spawnSync(process.execPath,[fileURLToPath(new URL('./pr-queue-report.mjs',import.meta.url)),
+      '--repos','acme/a','--successor-nominations',f],{encoding:'utf8',timeout:1500});
+    assert.equal(run.error,undefined);
+    assert.equal(run.status,1);
+    assert.match(run.stderr,/Invalid successor nomination file/);
+  } finally {rmSync(d,{recursive:true,force:true});}
+});
+
+test('portfolio invalidates advisory when a nominated head changes after comparison', async () => {
+  const a='a'.repeat(40), b='b'.repeat(40), c='c'.repeat(40);
+  const p1=PR(1,'open',true,'2026-10-17T12:00:00Z',{head:{sha:a}});
+  const p2=PR(2,'open',true,'2026-10-17T12:00:00Z',{head:{sha:b}});
+  const get=async path=>{
+    if(path.includes('/pulls?')) return [p1,p2];
+    if(path.includes('/compare/')) return {status:'ahead',ahead_by:1,behind_by:0,merge_base_commit:{sha:a}};
+    if(path.endsWith('/pulls/1')) return p1;
+    if(path.endsWith('/pulls/2')) return {...p2,head:{sha:c}};
+    throw Error('unexpected path');
+  };
+  const r=await collectPortfolio(['acme/a'],get,{now,inspect:0,successorNominations:{'acme/a':[
+    {predecessor:1,predecessorHead:a,successor:2,successorHead:b}
+  ]}});
+  assert.equal(r.reports[0].successorAdvisory[0].action,'keep');
+});
+
+test('portfolio fails closed when exact nominated PR revalidation is unavailable', async () => {
+  const a='a'.repeat(40), b='b'.repeat(40);
+  const pulls=[PR(1,'open',true,'2026-10-17T12:00:00Z',{head:{sha:a}}),
+    PR(2,'open',true,'2026-10-17T12:00:00Z',{head:{sha:b}})];
+  const get=async path=>{
+    if(path.includes('/pulls?')) return pulls;
+    if(path.includes('/compare/')) return {status:'ahead',ahead_by:1,behind_by:0,merge_base_commit:{sha:a}};
+    throw Error('unavailable');
+  };
+  const r=await collectPortfolio(['acme/a'],get,{now,inspect:0,successorNominations:{'acme/a':[
+    {predecessor:1,predecessorHead:a,successor:2,successorHead:b}
+  ]}});
+  assert.equal(r.reports[0].successorAdvisory[0].action,'keep');
 });
