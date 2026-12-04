@@ -220,6 +220,7 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 		sqlExec(string(raw))
 		sqlExec("ALTER FUNCTION public.lock_dispatch_tenant_scope(uuid,uuid,uuid) OWNER TO fence_fixture_scope_owner")
 		sqlExec("GRANT EXECUTE ON FUNCTION public.lock_dispatch_tenant_scope(uuid,uuid,uuid) TO fence_fixture_controller")
+		exerciseScopedCapabilityAudit(t, a)
 		// Audit must continue to surface this explicit security-definer capability.
 		findings, e = a.AuditPostgresDispatchRole(ctx, "fence_fixture_controller", "controller")
 		must(e)
