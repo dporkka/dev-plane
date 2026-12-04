@@ -24,7 +24,7 @@ func TestBrokenStdoutPipeCleansWorkspace(t *testing.T) {
 	if err = reader.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBrokenStdoutPipeCleansWorkspace$")
 	cmd.Env = append(os.Environ(), "FACTORY_TEST_BROKEN_PIPE=1", "FACTORY_TEST_PARENT="+parent)
 	cmd.Stdin = strings.NewReader(scaffoldManifest)
