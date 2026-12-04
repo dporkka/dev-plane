@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Read-only, fail-closed portfolio PR inventory. No repository mutations.
 import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 const DEFAULT_REPOS = 'dporkka/adacavo,nulang-org/nulang,dporkka/nulang-cloud,dporkka/dev-plane';
 const PAGE_SIZE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -302,15 +303,35 @@ export async function collectPortfolio(repos, getJson, { now = new Date(), days 
     const recent = await listRecentPulls(repo, getJson, { since, maxPages });
     const allOpen = await listOpenPulls(repo, getJson, { maxPages });
     const report = reportForRepository(repo, recent, { allOpen, now, staleDays });
-    if (successorNominations !== null) {
-      report.successorAdvisory = await planSuccessorAdvisory(repo, report.priority,
-        Object.hasOwn(successorNominations, repo) ? successorNominations[repo] : [],
-        (repository, from, to) => getJson(`/repos/${repository}/compare/${from}...${to}`));
-    }
     for (const pr of report.priority.slice(0, inspect)) {
       const diagnosis = await getEvidence(repo, pr, getJson);
       pr.ci = diagnosis.status;
       pr.ciDiagnosis = diagnosis;
+    }
+    if (successorNominations !== null) {
+      const nominations = Object.hasOwn(successorNominations, repo) ? successorNominations[repo] : [];
+      report.successorAdvisory = await planSuccessorAdvisory(repo, report.priority, nominations,
+        (repository, from, to) => getJson(`/repos/${repository}/compare/${from}...${to}`));
+      // Re-read only nominated PR identities after comparison. An unavailable,
+      // closed or changed PR cannot be a basis for deferring qualification.
+      const verified = new Map();
+      for (const row of report.successorAdvisory) {
+        if (row.action !== 'defer-discretionary') continue;
+        for (const number of [row.predecessor, row.successor]) {
+          if (verified.has(number)) continue;
+          const expected = report.priority.find(pr => pr.number === number);
+          let unchanged = false;
+          try {
+            const actual = await getJson(`/repos/${repo}/pulls/${number}`);
+            unchanged = actual?.number === number && actual.state === 'open'
+              && actual.head?.sha === expected?.head;
+          } catch {
+            // Read failure is an unknown observation, not permission to defer.
+          }
+          verified.set(number, unchanged);
+        }
+        if (!verified.get(row.predecessor) || !verified.get(row.successor)) row.action = 'keep';
+      }
     }
     reports.push(report);
   }
@@ -384,7 +405,7 @@ function positiveNumber(value, key, { allowZero = false } = {}) {
 async function readSuccessorNominations(path) {
   let fd;
   try {
-    fd = await open(path, 'r');
+    fd = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
     const stat = await fd.stat();
     if (!stat.isFile() || stat.size > 65536) throw new Error('unsupported file');
     const buf = Buffer.alloc(65537);
