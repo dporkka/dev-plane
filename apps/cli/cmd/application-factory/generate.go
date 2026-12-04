@@ -54,6 +54,20 @@ func providerRegistry() []provider {
 			{"main_test.go", "templates/main_test.go.txt", "ef3e41e96b0c74d59fabb1923225edf7ce68c545bb536f532ed11e3f3df2f2de"},
 			{"README.md", "templates/README.md.txt", "10c6a3138ed394f6b3363aba05975a480acca8399188cb62798bc964b7e48758"},
 		}},
+		{"backend", "go", "1.1.0", "scaffold-with-ui", 1, []templatePin{
+			{"go.mod", "templates/go.mod.txt", "6959ade8d940f3f019dabff73b547aeb15d3ee8737ca64f32f65fbd036627aad"},
+			{"main.go", "templates/main-syntyr.go.txt", "ae5655a78cb8ec6ccd342e33d29367f7285040a9f09572d5c2615ac79a326390"},
+			{"main_test.go", "templates/main_test.go.txt", "ef3e41e96b0c74d59fabb1923225edf7ce68c545bb536f532ed11e3f3df2f2de"},
+			{"README.md", "templates/README.md.txt", "10c6a3138ed394f6b3363aba05975a480acca8399188cb62798bc964b7e48758"},
+		}},
+		{"ui", "syntyr", "0.3.0-alpha.5", "public-scaffold-only", 1, []templatePin{
+			{"web/syntyr.css", "templates/syntyr.css.txt", "da465516fddf8f9d851738b265c1b55ccba6d53140f146eb19a864bc7dde194d"},
+			{"web/SYNTYR-LICENSE.txt", "templates/syntyr-license.txt", "42f56369ac06362dbfe433d2d50b178bf74c369a55ea22337ab40fd9433521bf"},
+			{"web/SYNTYR-PROVENANCE.json", "templates/syntyr-provenance.json.txt", "02252a9167e2444d744798d5150919dea403fa0a0779cd63beecacab44c9d804"},
+			{"ui.go", "templates/ui.go.txt", "8d3448a983b042b2342132d18d6af31fbe65e97c16dfe746d8ac745e33e891d7"},
+			{"ui_test.go", "templates/ui_test.go.txt", "ce1d2df6913a05e55b82560635134684e2f6d7d1f06e45f0b775dd123abb2b37"},
+			{"web/index.html", "templates/index.html.txt", "adfc86c53fb2dad1161e273777a5976b0c5040e7e591466a6ea3fc8edd1cc603"},
+		}},
 		{"qualification", "dev-plane", "1.0.0", "contract-only", 1, []templatePin{
 			{"devplane.yaml", "templates/devplane.yaml.txt", "79dba3dfd1f56629c4f94ac2b769652c6e096ae776af317f3db85cb4b8774a28"},
 		}},
@@ -155,11 +169,20 @@ func renderPlan(p Plan) (GenerationReceipt, map[string][]byte, error) {
 	r := GenerationReceipt{Version: 1, PlanSHA256: digest(planBytes), Qualification: "pending"}
 	files := map[string][]byte{}
 	registry := providerRegistry()
+	goVersion := "1.0.0"
+	for _, step := range p.Steps {
+		if step.ID == "ui" && step.Provider == "syntyr" {
+			goVersion = "1.1.0"
+		}
+	}
 	for _, s := range p.Steps {
 		var found *provider
 		for i := range registry {
 			candidate := &registry[i]
 			if candidate.Step == s.ID && candidate.ID == s.Provider {
+				if s.ID == "backend" && s.Provider == "go" && candidate.Version != goVersion {
+					continue
+				}
 				found = candidate
 				break
 			}
@@ -182,7 +205,11 @@ func renderPlan(p Plan) (GenerationReceipt, map[string][]byte, error) {
 			if err = verifyPin(pin, data); err != nil {
 				return GenerationReceipt{}, nil, err
 			}
-			files[pin.Path] = []byte(strings.ReplaceAll(string(data), "{{name}}", p.Name))
+			if pin.Path == "web/syntyr.css" || pin.Path == "web/SYNTYR-LICENSE.txt" || pin.Path == "web/SYNTYR-PROVENANCE.json" {
+				files[pin.Path] = data
+			} else {
+				files[pin.Path] = []byte(strings.ReplaceAll(string(data), "{{name}}", p.Name))
+			}
 		}
 	}
 	paths := make([]string, 0, len(files))
