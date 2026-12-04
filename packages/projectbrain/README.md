@@ -112,3 +112,52 @@ The original Project Brain package and GitNexus adapter were developed test-firs
 2. Add a stronger first-party semantic source (LSP/tree-sitter) behind the same `Source` contract rather than making an external graph mandatory.
 3. Join run context identity with model usage and verification outcomes to learn routing/context policy empirically.
 4. Add runtime/deployment facts only after the source-code context path has production evidence.
+
+## AgentVault scoped context source
+
+The opt-in `AgentVaultSource` uses the existing AgentVault capability-bound HTTP
+MCP server (`agentvault.compile_context`). Construct it only from trusted,
+run-specific orchestration state:
+
+```go
+source, err := projectbrain.NewAgentVaultSource(
+    endpoint, scopedCapabilityToken,
+    projectbrain.AgentVaultBinding{
+        Repository: authorizedRepositoryID,
+        Project: authorizedVaultProject,
+        AgentID: authorizedVaultAgent,
+        SessionID: authorizedVaultSession,
+    },
+)
+if err != nil {
+    return err
+}
+// Attach to the existing run-scoped Project Brain provider, retaining repo-intel.
+provider := agentrunner.NewWorkspaceContextCompiler(source).
+    WithSourceFactory(agentrunner.NewRepoIntelContextSourceFactory())
+```
+
+This is a construction example, not a new automatic worker configuration.
+The caller must independently authorize the task-to-repository/project/session
+mapping, supply a least-privilege context:compile capability, and ensure the
+trusted loopback process is AgentVault. A capability-looking token prefix is
+not itself proof of authorization. Do not attach a fixed session binding to
+a shared executor serving unrelated runs. Never use the existing capture
+client's root token or an unbound MCP server as a fallback.
+
+The source sends only the task objective and explicit binding. It uses a
+numeric loopback HTTP endpoint, no proxy or redirect, a five-second request
+deadline, at most 12 items and a 2048 estimated-token budget, plus independent
+byte limits. It validates returned context identity and item/token accounting.
+It rejects the entire bundle on malformed/mismatched evidence. Source failure
+becomes a normal compiler warning without disclosing remote error text or
+credentials. Note IDs and content digests remain in provenance; optional
+upstream provenance IDs are retained. Memory is labeled
+`reports_unverified_context` with zero confidence and repository association,
+not revision-verified code facts. Existing JSON Lines prompt framing applies.
+A digest is evidence identity, not proof of correctness or author authorization.
+
+The package-level tests exercise the exact JSON-RPC contract using a local
+HTTP fixture; real capability issuance/revocation, task binding, and mixed-source
+agent-run acceptance are required before activation. No new runtime dependency,
+database migration, or default feature activation is introduced.
