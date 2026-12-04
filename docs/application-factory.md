@@ -30,3 +30,32 @@ Provider labels express desired integrations, not verified adapter availability.
 ## Next integration boundary
 
 Before enabling generation, resolve each provider through an independently reviewed, versioned registry with immutable content digests; render into an isolated new workspace; bind the resulting tree to Dev Plane's existing execution and verification evidence. Reuse the existing scheduler, repository protocol and verifier instead of creating parallel systems. No deployment or external side effects should occur without the existing admission and approval path.
+
+## Local scaffold generation
+
+```sh
+cd apps/cli
+go run ./cmd/application-factory registry
+go run ./cmd/application-factory generate /path/to/existing/trusted/workspace-parent < ../../docs/examples/application-factory-go.json
+```
+
+Generation is deliberately limited to Go, PostgreSQL, no UI, no additional
+capabilities, and a local deployment plan. Other combinations remain valid
+for planning but fail closed for generation before creating a workspace.
+Registry entries pin embedded template bytes by SHA-256, identify a version
+and manifest contract version, and distinguish scaffold-only, contract-only,
+and plan-only readiness. Changing a template requires updating its pin and
+reviewing the resulting provider version.
+
+The generator creates a fresh private directory under the caller's trusted
+local parent. It never overwrites existing files, executes commands, connects
+to PostgreSQL, fetches external templates, or deploys. Output is a JSON
+receipt with a plan digest, provider pins, sorted generated-file digests and
+a digest of that file list (not a Git tree SHA). The receipt's qualification
+status is always pending. The generated repository contract requests
+independent exact-head review and uses existing Dev Plane verification
+profiles; the generator does not fabricate a verifier EvidenceBundle.
+The Go service is a compilable loopback-only health endpoint with an unapplied
+bootstrap migration, not a functional multitenant application. Ferrakit,
+Syntyr, capability adapters, domain modeling and NuLang Cloud execution
+remain unavailable pending separately verified integrations.

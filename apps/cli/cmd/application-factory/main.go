@@ -175,8 +175,20 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 && args[0] == "generate" {
+		receipt, err := generate(in, args[1])
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(receipt)
+	}
+	if len(args) == 1 && args[0] == "registry" {
+		return json.NewEncoder(out).Encode(providerRegistry())
+	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan < manifest.json")
+		return fmt.Errorf("usage: application-factory plan | registry | generate <workspace-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {
