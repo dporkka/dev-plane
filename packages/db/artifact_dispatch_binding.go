@@ -88,12 +88,38 @@ func (db *DB) lockArtifactRunScope(ctx context.Context, tx *sql.Tx, run, organiz
 	if n != 1 {
 		return fmt.Errorf("live execution lease required")
 	}
+	return db.lockDispatchTenantScope(ctx, tx, run, organization, repository)
+}
+
+// WithScopedDispatchLocks returns an opt-in controller wrapper with no
+// fallback to direct scope-table row locking. The trusted operator must
+// install and independently audit the pinned SQL function and its owner.
+func (db *DB) WithScopedDispatchLocks() (*DB, error) {
+	if db == nil || db.Driver != "postgres" {
+		return nil, fmt.Errorf("scoped dispatch locks require PostgreSQL")
+	}
+	copy := *db
+	copy.scopedDispatchLocks = true
+	return &copy, nil
+}
+
+func (db *DB) lockDispatchTenantScope(ctx context.Context, tx *sql.Tx, run, organization, repository string) error {
+	if db.scopedDispatchLocks {
+		var ok bool
+		if e := tx.QueryRowContext(ctx, "SELECT public.lock_dispatch_tenant_scope($1::uuid,$2::uuid,$3::uuid)", run, organization, repository).Scan(&ok); e != nil {
+			return e
+		}
+		if !ok {
+			return fmt.Errorf("artifact run scope denied")
+		}
+		return nil
+	}
 	query := `SELECT t.id FROM agent_runs ar JOIN tasks t ON t.id=ar.task_id JOIN projects p ON p.id=t.project_id JOIN repositories r ON r.id=t.repository_id AND r.project_id=p.id JOIN organizations o ON o.id=p.organization_id WHERE ar.id=$1 AND o.id=$2 AND r.id=$3 AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND r.deleted_at IS NULL AND o.deleted_at IS NULL`
 	if db.Driver == "postgres" {
 		query += " FOR SHARE OF t,p,r,o"
 	}
 	var task string
-	if e = tx.QueryRowContext(ctx, query, run, organization, repository).Scan(&task); e != nil {
+	if e := tx.QueryRowContext(ctx, query, run, organization, repository).Scan(&task); e != nil {
 		return fmt.Errorf("artifact run scope: %w", e)
 	}
 	return nil

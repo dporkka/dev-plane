@@ -202,12 +202,64 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 	sqlExec("GRANT INSERT,UPDATE(status) ON worker_dispatch_reservations TO fence_fixture_controller")
 	sqlExec("GRANT INSERT ON worker_dispatch_bindings,artifact_dispatch_runs,scheduler_terminal_receipts,scheduler_host_quiescence_receipts TO fence_fixture_controller")
 	sqlExec("GRANT UPDATE(execution_lease_token) ON agent_runs TO fence_fixture_controller")
-	sqlExec("GRANT UPDATE(title) ON tasks TO fence_fixture_controller")
-	sqlExec("GRANT UPDATE(name) ON projects,repositories,organizations TO fence_fixture_controller")
+	// No direct tenant table UPDATE privileges.
+
 	findings, e = a.AuditPostgresDispatchRole(ctx, "fence_fixture_controller", "controller")
 	must(e)
 	if len(findings) != 0 {
 		t.Fatalf("controller audit: %v", findings)
+	}
+	if os.Getenv("DEVPLANE_SCOPE_EXPECT_RED") != "1" {
+		raw, e := os.ReadFile("postgres/dispatch_scope_lock.sql")
+		must(e)
+		sqlExec("CREATE ROLE fence_fixture_scope_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
+		sqlExec("GRANT USAGE ON SCHEMA public TO fence_fixture_scope_owner")
+		sqlExec("GRANT SELECT ON agent_runs,tasks,projects,repositories,organizations TO fence_fixture_scope_owner")
+		sqlExec("GRANT UPDATE(title) ON tasks TO fence_fixture_scope_owner")
+		sqlExec("GRANT UPDATE(name) ON projects,repositories,organizations TO fence_fixture_scope_owner")
+		sqlExec(string(raw))
+		sqlExec("ALTER FUNCTION public.lock_dispatch_tenant_scope(uuid,uuid,uuid) OWNER TO fence_fixture_scope_owner")
+		sqlExec("GRANT EXECUTE ON FUNCTION public.lock_dispatch_tenant_scope(uuid,uuid,uuid) TO fence_fixture_controller")
+		// Audit must continue to surface this explicit security-definer capability.
+		findings, e = a.AuditPostgresDispatchRole(ctx, "fence_fixture_controller", "controller")
+		must(e)
+		if len(findings) != 1 || !strings.Contains(findings[0], "lock_dispatch_tenant_scope") {
+			t.Fatalf("unexpected scoped audit: %v", findings)
+		}
+		for _, q := range []string{"UPDATE tasks SET title='forged'", "UPDATE projects SET name='forged'", "UPDATE repositories SET name='forged'", "UPDATE organizations SET name='forged'", "SET ROLE fence_fixture_scope_owner"} {
+			_, e = controller.ExecContext(ctx, q)
+			var pe *pq.Error
+			if !errors.As(e, &pe) || string(pe.Code) != "42501" {
+				t.Fatalf("direct scope mutation not denied: %v", e)
+			}
+		}
+		var ok bool
+		must(controller.QueryRowContext(ctx, "SELECT public.lock_dispatch_tenant_scope($1,$2,$3)", run, user, repo).Scan(&ok))
+		if ok {
+			t.Fatal("foreign tenant lock accepted")
+		}
+		// Verify real row-lock lifetime using a separate owner connection and a
+		// short lock timeout; no concurrent scope changes may pass.
+		tx, e := controller.BeginTx(ctx, nil)
+		must(e)
+		must(tx.QueryRowContext(ctx, "SELECT public.lock_dispatch_tenant_scope($1,$2,$3)", run, org, repo).Scan(&ok))
+		if !ok {
+			t.Fatal("valid scope denied")
+		}
+		other, e := a.BeginTx(ctx, nil)
+		must(e)
+		_, e = other.ExecContext(ctx, "SET LOCAL lock_timeout='100ms'")
+		must(e)
+		_, e = other.ExecContext(ctx, "UPDATE tasks SET title=title WHERE id=$1", task)
+		var pe *pq.Error
+		if !errors.As(e, &pe) || string(pe.Code) != "55P03" {
+			t.Fatalf("scope row lock absent: %v", e)
+		}
+		must(other.Rollback())
+		must(tx.Rollback())
+		t.Log("direct tenant writes and owner SET ROLE denied; real scope lock blocked concurrent metadata update")
+		controller, e = controller.WithScopedDispatchLocks()
+		must(e)
 	}
 	must(NewDurableAssignmentRedemption(controller).RedeemBoundDispatch(ctx, id, x.ReservationID, 2, x.CommandSHA256))
 	deniedSQL("UPDATE worker_dispatch_reservations SET status='completed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
