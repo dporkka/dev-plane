@@ -139,6 +139,83 @@ func TestHostCgroupIssuerReal(t *testing.T) {
 	if _, e = restarted.Run(ctx, x, exec.Command("/usr/bin/true")); e == nil {
 		t.Fatal("restart replay accepted")
 	}
+	recovered, e := ReadHostCgroupReceipt(ctx, journal, x, terminal, policy)
+	if e != nil || recovered != host {
+		t.Fatalf("recovery: %v", e)
+	}
+	wrongPolicy := policy
+	wrongPolicy.KeyID = "foreign"
+	if _, e = ReadHostCgroupReceipt(ctx, journal, x, terminal, wrongPolicy); e == nil {
+		t.Fatal("wrong key accepted")
+	}
+	wrongAssignment := x
+	wrongAssignment.Generation++
+	if _, e = ReadHostCgroupReceipt(ctx, journal, wrongAssignment, terminal, policy); e == nil {
+		t.Fatal("wrong generation accepted")
+	}
+	for _, name := range []string{"binding.json", "evidence.json", "receipt.json"} {
+		path := filepath.Join(journal, run.id, name)
+		original, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(path, []byte("{}"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = ReadHostCgroupReceipt(ctx, journal, x, terminal, policy); e == nil {
+			t.Fatalf("tampered %s accepted", name)
+		}
+		if e = os.WriteFile(path, original, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Rename(path, path+".original"); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = ReadHostCgroupReceipt(ctx, journal, x, terminal, policy); e == nil {
+			t.Fatalf("missing %s accepted", name)
+		}
+		if e = os.Symlink(path+".original", path); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = ReadHostCgroupReceipt(ctx, journal, x, terminal, policy); e == nil {
+			t.Fatalf("symlink %s accepted", name)
+		}
+		if e = os.Remove(path); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Rename(path+".original", path); e != nil {
+			t.Fatal(e)
+		}
+	}
+	recovered, e = ReadHostCgroupReceipt(ctx, journal, x, terminal, policy)
+	if e != nil || recovered != host {
+		t.Fatal("exact recovery failed")
+	}
+	// The reader subprocess gets only public verification data; never a signing key or lease.
+	x.LeaseToken = ""
+	request, e := json.Marshal(struct {
+		Journal    string
+		Assignment TrustedDispatchAssignment
+		Terminal   rp.RemoteCIReceipt
+		Policy     HostQuiescencePolicy
+		Expected   HostQuiescenceReceipt
+	}{journal, x, terminal, policy, host})
+	if e != nil {
+		t.Fatal(e)
+	}
+	executable, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	reader := exec.CommandContext(ctx, executable, "-test.run=^TestHostReceiptRecoveryExternal$", "-test.v")
+	reader.Env = []string{"DEVPLANE_HOST_READBACK_FIXTURE=1"}
+	reader.Stdin = strings.NewReader(string(request))
+	out, e := reader.CombinedOutput()
+	if e != nil {
+		t.Fatalf("separate readback: %v %s", e, out)
+	}
+	t.Log(string(out))
+	t.Log("readback after issuer restart, tampered/missing/symlink files and foreign scope denied; original receipt unchanged")
 	t.Log("actual descendant exit, cgroup retirement, signed receipt verification and durable restart replay denial passed")
 }
 
@@ -193,5 +270,35 @@ func kernelHostReceiptFixture(t *testing.T, x TrustedDispatchAssignment, ciKey e
 	if e != nil {
 		t.Fatal(e)
 	}
-	return terminal, HostQuiescencePolicy{WorkerID: x.WorkerID, KeyID: "kernel-host", PublicKey: pub}, host, true
+	issuer.Close()
+	policy := HostQuiescencePolicy{WorkerID: x.WorkerID, KeyID: "kernel-host", PublicKey: pub}
+	recovered, e := ReadHostCgroupReceipt(ctx, journal, x, terminal, policy)
+	if e != nil || recovered != host {
+		t.Fatalf("recover before DB completion: %v", e)
+	}
+	return terminal, policy, recovered, true
+}
+
+func TestHostReceiptRecoveryExternal(t *testing.T) {
+	if os.Getenv("DEVPLANE_HOST_READBACK_FIXTURE") != "1" {
+		return
+	}
+	var req struct {
+		Journal    string
+		Assignment TrustedDispatchAssignment
+		Terminal   rp.RemoteCIReceipt
+		Policy     HostQuiescencePolicy
+		Expected   HostQuiescenceReceipt
+	}
+	if e := json.NewDecoder(os.Stdin).Decode(&req); e != nil {
+		t.Fatal(e)
+	}
+	if req.Assignment.LeaseToken != "" {
+		t.Fatal("unexpected lease")
+	}
+	got, e := ReadHostCgroupReceipt(context.Background(), req.Journal, req.Assignment, req.Terminal, req.Policy)
+	if e != nil || got != req.Expected {
+		t.Fatalf("readback: %v", e)
+	}
+	t.Log("separate process public-key-only authenticated readback passed")
 }
