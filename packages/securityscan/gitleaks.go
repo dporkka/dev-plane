@@ -32,7 +32,7 @@ func (s *GitleaksScanner) IsAvailable() bool {
 }
 
 // Scan runs gitleaks detect on the workspace.
-func (s *GitleaksScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error) {
+func (s *GitleaksScanner) Scan(ctx context.Context, req ScanRequest) (result *ScanResult, scanErr error) {
 	if !s.IsAvailable() {
 		return nil, fmt.Errorf("gitleaks is not installed; install from https://github.com/gitleaks/gitleaks")
 	}
@@ -47,7 +47,12 @@ func (s *GitleaksScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResul
 	if err != nil {
 		return nil, fmt.Errorf("create private scanner directory: %w", err)
 	}
-	defer os.RemoveAll(privateDir)
+	defer func() {
+		if err := os.RemoveAll(privateDir); err != nil {
+			result = nil
+			scanErr = fmt.Errorf("remove private scanner directory: %w", err)
+		}
+	}()
 	reportPath := filepath.Join(privateDir, "report.json")
 
 	args := []string{
