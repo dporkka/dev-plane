@@ -246,10 +246,10 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 			return "", fmt.Errorf("blob content digest mismatch")
 		}
 		h := sha1.New()
-		fmt.Fprintf(h, "blob %d%c", len(data), 0)
+		_, _ = fmt.Fprintf(h, "blob %d%c", len(data), 0)
 		_, _ = h.Write(data)
 		if fmt.Sprintf("%x", h.Sum(nil)) != pin.Blob {
-			return "", fmt.Errorf("Git blob identity mismatch")
+			return "", fmt.Errorf("git blob identity mismatch")
 		}
 		total += len(data)
 		if total > maxSourceTotal {
