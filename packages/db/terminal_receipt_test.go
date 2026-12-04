@@ -116,6 +116,10 @@ func exerciseTerminalReceipt(t *testing.T, a *DB, x TrustedDispatchAssignment, k
 		t.Fatalf("host proof unexpectedly stored: %d %v", hostCount, e)
 	}
 	state("dispatched", 0)
+	if actualTerminal, actualPolicy, actualHost, ok := kernelHostReceiptFixture(t, x, key); ok {
+		terminal, hostPolicy, host = actualTerminal, actualPolicy, actualHost
+		t.Log("using kernel-observed cgroup receipt in atomic completion transaction")
+	}
 	// Retain old generation through drain; terminal completion is reconciliation,
 	// not new dispatch admission.
 	start := make(chan struct{})
