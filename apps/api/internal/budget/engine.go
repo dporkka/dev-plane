@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ai-dev-control-plane/models"
+	"github.com/google/uuid"
 )
 
 // Engine enforces budget constraints on agent runs.
@@ -352,5 +353,5 @@ func (e *Engine) logWarn(msg string, args ...any) {
 // generateID generates a unique identifier for usage records.
 // Uses timestamp-based fallback when no UUID library is available.
 func generateID() string {
-	return fmt.Sprintf("mu-%d-%d", time.Now().UnixNano(), time.Now().Unix())
+	return uuid.NewString()
 }
