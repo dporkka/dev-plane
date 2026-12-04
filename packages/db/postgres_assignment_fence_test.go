@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,7 +169,47 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 		t.Log("optional exact old binary not supplied")
 	}
 	exerciseDispatchRoleAudit(t, a)
-	must(NewDurableAssignmentRedemption(a).RedeemBoundDispatch(ctx, id, x.ReservationID, 2, x.CommandSHA256))
+	// The previous audit-clean role was not proved operational. Use a
+	// real independent LOGIN with no ownership or privileged memberships.
+	secret := make([]byte, 32)
+	_, e = rand.Read(secret)
+	must(e)
+	controllerPassword := hex.EncodeToString(secret)
+	sqlExec("ALTER ROLE fence_fixture_controller PASSWORD " + pq.QuoteLiteral(controllerPassword))
+	controllerURL := *u
+	controllerURL.User = url.UserPassword("fence_fixture_controller", controllerPassword)
+	controller, e := New(controllerURL.String())
+	must(e)
+	defer controller.Close()
+	must(controller.QueryRowContext(ctx, "SELECT session_user,current_user").Scan(&database, &username))
+	if database != "fence_fixture_controller" || username != "fence_fixture_controller" {
+		t.Fatal("controller is not restricted login")
+	}
+	findings, e := a.AuditPostgresDispatchRole(ctx, "fence_fixture_controller", "controller")
+	must(e)
+	if len(findings) != 0 {
+		t.Fatalf("controller audit: %v", findings)
+	}
+	if e = NewDurableAssignmentRedemption(controller).RedeemBoundDispatch(ctx, id, x.ReservationID, 2, x.CommandSHA256); e == nil {
+		t.Fatal("under-granted controller unexpectedly operated")
+	}
+	t.Log("audit-clean but under-granted controller cannot redeem (actual negative control)")
+	// PostgreSQL FOR SHARE on scope tables requires UPDATE privilege on
+	// at least one column. These are explicitly fixture grants, not a
+	// production minimal privilege manifest or a tenant isolation proof.
+	sqlExec("GRANT SELECT ON worker_lifecycle_state,worker_inventory_bindings,worker_dispatch_reservations,worker_dispatch_bindings,artifact_dispatch_runs,scheduler_terminal_receipts,scheduler_host_quiescence_receipts,agent_runs,tasks,projects,repositories,organizations TO fence_fixture_controller")
+	sqlExec("GRANT UPDATE(generation) ON worker_lifecycle_state TO fence_fixture_controller")
+	sqlExec("GRANT INSERT,UPDATE(status) ON worker_dispatch_reservations TO fence_fixture_controller")
+	sqlExec("GRANT INSERT ON worker_dispatch_bindings,artifact_dispatch_runs,scheduler_terminal_receipts,scheduler_host_quiescence_receipts TO fence_fixture_controller")
+	sqlExec("GRANT UPDATE(execution_lease_token) ON agent_runs TO fence_fixture_controller")
+	sqlExec("GRANT UPDATE(title) ON tasks TO fence_fixture_controller")
+	sqlExec("GRANT UPDATE(name) ON projects,repositories,organizations TO fence_fixture_controller")
+	findings, e = a.AuditPostgresDispatchRole(ctx, "fence_fixture_controller", "controller")
+	must(e)
+	if len(findings) != 0 {
+		t.Fatalf("controller audit: %v", findings)
+	}
+	must(NewDurableAssignmentRedemption(controller).RedeemBoundDispatch(ctx, id, x.ReservationID, 2, x.CommandSHA256))
 	deniedSQL("UPDATE worker_dispatch_reservations SET status='completed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 	deniedSQL("UPDATE scheduler_dispatch_assignments SET state='revoked' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 
@@ -185,7 +227,7 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 	rawProvider, e := json.Marshal(providerOnly)
 	must(e)
 	deniedSQL(`WITH ins AS (INSERT INTO scheduler_terminal_receipts(worker_id,reservation_id,receipt_sha256,receipt_json,outcome,finished_at_ms,recorded_at_ms) VALUES($1,$2,$3,$4,'passed',$5,$5) RETURNING worker_id,reservation_id) UPDATE worker_dispatch_reservations d SET status='completed' FROM ins WHERE d.worker_id=ins.worker_id AND d.reservation_id=ins.reservation_id`, id, x.ReservationID, assignmentHash(rawProvider), string(rawProvider), terminalRecord.FinishedAt.UnixMilli())
-	exerciseTerminalReceipt(t, a, x, key)
+	exerciseTerminalReceipt(t, controller, x, key)
 	deniedSQL("UPDATE scheduler_host_quiescence_receipts SET receipt_json='changed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 	deniedSQL("DELETE FROM scheduler_host_quiescence_receipts WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 
@@ -201,8 +243,9 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 	r.AttemptID = y.Policy.AttemptID
 	y.Receipt, e = rp.SignRemoteCIReceipt(r, y.Policy.SignerKeyID, key)
 	must(e)
-	must(a.ReserveBoundDispatch(ctx, id, y.ReservationID, 2, y.CommandSHA256, 1, 1))
-	must(a.IssueDispatchAssignment(ctx, y))
-	must(a.RevokeDispatchAssignment(ctx, id, y.ReservationID, 2, y.CommandSHA256))
+	must(controller.ReserveBoundDispatch(ctx, id, y.ReservationID, 2, y.CommandSHA256, 1, 1))
+	must(controller.IssueDispatchAssignment(ctx, y))
+	must(controller.RevokeDispatchAssignment(ctx, id, y.ReservationID, 2, y.CommandSHA256))
+	t.Log("actual nonowner controller login reserved, issued, redeemed, completed and revoked; audit clean")
 	t.Log("FENCE actual owner SQL guard, restricted login, valid redemption/completion/revocation passed")
 }
