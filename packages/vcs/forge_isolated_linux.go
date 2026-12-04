@@ -49,6 +49,7 @@ type isolatedForgeRunner struct {
 	path     string
 	deadline time.Duration
 	scope    ForgeRefScope
+	private  *privateForgeCredential
 }
 
 type boundedForgeBuffer struct {
@@ -75,15 +76,38 @@ func (r *isolatedForgeRunner) Run(ctx context.Context, c Command) (CommandResult
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.deadline)
 	defer cancel()
-	dir, err := os.MkdirTemp("", "nuggit-ref-")
+	root := ""
+	if r.private != nil {
+		// Keep credential configuration off persistent disk on Linux.
+		// Fail closed if the expected tmpfs is not available.
+		var fs syscall.Statfs_t
+		if syscall.Statfs("/dev/shm", &fs) != nil || fs.Type != 0x01021994 {
+			return CommandResult{}, errors.New("private forge tmpfs unavailable")
+		}
+		root = "/dev/shm"
+	}
+	dir, err := os.MkdirTemp(root, "nuggit-ref-")
 	if err != nil {
 		return CommandResult{}, errors.New("isolated forge workspace unavailable")
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	args := append([]string{"-c", "credential.helper=", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.sslVerify=true"}, c.Args...)
+	global := "/dev/null"
+	prefix := []string{"-c", "credential.helper=", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.sslVerify=true"}
+	if r.private != nil {
+		global = filepath.Join(dir, "credential.config")
+		// Validated bearer alphabet excludes Git config syntax and whitespace.
+		// The credential never appears in argv, environment, or returned errors.
+		if err := os.WriteFile(global, []byte("[http]\n\textraHeader = Authorization: Bearer "+r.private.bearer+"\n"), 0600); err != nil {
+			return CommandResult{}, errors.New("private forge credential setup failed")
+		}
+		if r.private.caFile != "" {
+			prefix = append(prefix, "-c", "http.sslCAInfo="+r.private.caFile)
+		}
+	}
+	args := append(prefix, c.Args...)
 	cmd := exec.CommandContext(ctx, r.path, args...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "LC_ALL=C"}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_COUNT=0", "GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "LC_ALL=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
