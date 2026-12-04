@@ -30,10 +30,18 @@ func TestCapabilityCatalogMatchesPlanner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		matches := 0
 		for _, s := range p.Steps {
-			if s.ID == d.ID && strings.Join(s.Requires, ",") != strings.Join(d.Requires, ",") {
+			if s.ID != d.ID {
+				continue
+			}
+			matches++
+			if strings.Join(s.Requires, ",") != strings.Join(d.Requires, ",") {
 				t.Fatal(s, d)
 			}
+		}
+		if matches != 1 {
+			t.Fatalf("capability %s: expected exactly one planner step, got %d", d.ID, matches)
 		}
 	}
 	if len(seen) != 8 {
