@@ -170,11 +170,11 @@ func (e *Engine) RecordUsage(ctx context.Context, runID, taskID, model, provider
 	_, err := e.db.ExecContext(ctx, `
 		INSERT INTO model_usage (
 			id, agent_run_id, task_id, model, provider,
-			prompt_tokens, completion_tokens, cost, latency_ms, created_at
+			prompt_tokens, completion_tokens, total_tokens, cost, latency_ms, created_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 		)
-	`, generateID(), runID, taskID, model, provider, promptTokens, completionTokens, cost, latencyMs, time.Now().UTC())
+	`, generateID(), runID, taskID, model, provider, promptTokens, completionTokens, promptTokens+completionTokens, cost, latencyMs, time.Now().UTC())
 
 	if err != nil {
 		return fmt.Errorf("record model usage: %w", err)
