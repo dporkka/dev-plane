@@ -4,11 +4,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"sort"
+	"syscall"
 )
 
 const maxManifestBytes = 64 * 1024
@@ -175,8 +178,26 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 && args[0] == "generate" {
+		receipt, err := generate(in, args[1])
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(receipt); err != nil {
+			if cleanupErr := os.RemoveAll(receipt.Workspace); cleanupErr != nil {
+				return errors.Join(err, fmt.Errorf("remove generated workspace %s: %w", receipt.Workspace, cleanupErr))
+			}
+			return err
+		}
+		return nil
+	}
+	if len(args) == 1 && args[0] == "registry" {
+		return json.NewEncoder(out).Encode(providerRegistry())
+	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan < manifest.json")
+		return fmt.Errorf("usage: application-factory plan | registry | generate <workspace-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {
@@ -188,6 +209,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 }
 
 func main() {
+	// Convert a closed stdout pipe into a write error so run can clean up.
+	signal.Ignore(syscall.SIGPIPE)
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
