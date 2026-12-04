@@ -166,6 +166,7 @@ func TestPostgresAssignmentDatabaseFence(t *testing.T) {
 	} else {
 		t.Log("optional exact old binary not supplied")
 	}
+	exerciseDispatchRoleAudit(t, a)
 	must(NewDurableAssignmentRedemption(a).RedeemBoundDispatch(ctx, id, x.ReservationID, 2, x.CommandSHA256))
 	deniedSQL("UPDATE worker_dispatch_reservations SET status='completed' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
 	deniedSQL("UPDATE scheduler_dispatch_assignments SET state='revoked' WHERE worker_id=$1 AND reservation_id=$2", id, x.ReservationID)
