@@ -4,7 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +38,8 @@ type githubRepoFlight struct {
 // non-refreshable bearer credential. It shares only an outstanding GET,
 // not completed results. It must never be used as authorization evidence.
 type GitHubRepoReadCoalescer struct {
-	gateway         *GitHubGateway
+	client          *http.Client
+	endpoint        string
 	scope           GitHubRepoReadScope
 	tokenDigest     [32]byte
 	mu              sync.Mutex
@@ -62,7 +68,19 @@ func NewGitHubRepoReadCoalescer(gateway *GitHubGateway, scope GitHubRepoReadScop
 	if gateway == nil || gateway.oauthConfig == nil || !snapshotScopeValid(NuggitReceiptScope{Instance: scope.CredentialID, Tenant: scope.Tenant, Repository: scope.Owner + "/" + scope.Repository}) || !repoReadComponent(scope.Owner) || !repoReadComponent(scope.Repository) || !repoReadTokenValid(token) {
 		return nil, errors.New("invalid trusted repository-read binding")
 	}
-	return &GitHubRepoReadCoalescer{gateway: gateway, scope: scope, tokenDigest: sha256.Sum256([]byte(token.AccessToken))}, nil
+	base, err := url.Parse(gateway.apiBaseURL)
+	if err != nil || base.Hostname() == "" || base.User != nil || base.Opaque != "" || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.RawPath != "" || (base.Path != "" && base.Path != "/") || (base.Scheme != "https" && !(base.Scheme == "http" && base.Hostname() == "127.0.0.1")) {
+		return nil, errors.New("invalid repository-read API origin")
+	}
+	// Trust only operator-configured transport, not caller context. Freeze client
+	// settings, do not share its cookie jar, and never follow a redirect.
+	client := http.Client{Timeout: 10 * time.Second}
+	if gateway.httpClient != nil {
+		client.Transport = gateway.httpClient.Transport
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	base.Path = "/repos/" + scope.Owner + "/" + scope.Repository
+	return &GitHubRepoReadCoalescer{client: &client, endpoint: base.String(), scope: scope, tokenDigest: sha256.Sum256([]byte(token.AccessToken))}, nil
 }
 
 func (c *GitHubRepoReadCoalescer) Snapshot() GitHubRepoReadStats {
@@ -117,10 +135,44 @@ func (c *GitHubRepoReadCoalescer) Read(ctx context.Context, scope GitHubRepoRead
 func (c *GitHubRepoReadCoalescer) fetch(f *githubRepoFlight, token *oauth2.Token) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	repo, err := c.gateway.GetRepo(WithGitHubQuotaRecorder(ctx, &c.quota), token, c.scope.Owner, c.scope.Repository)
+	repo, err := c.fetchBoundRepo(WithGitHubQuotaRecorder(ctx, &c.quota), token)
 	c.mu.Lock()
 	f.repo, f.err = repo, err
 	c.flight = nil
 	close(f.done)
 	c.mu.Unlock()
+}
+
+// fetchBoundRepo is deliberately separate from the legacy OAuth gateway.
+// Non-refreshable bearer credentials are sent only to the frozen endpoint.
+func (c *GitHubRepoReadCoalescer) fetchBoundRepo(ctx context.Context, token *oauth2.Token) (*GitHubRepo, error) {
+	if !repoReadTokenValid(token) {
+		return nil, errors.New("expired or invalid repository-read credential")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint, nil)
+	if err != nil {
+		return nil, errors.New("invalid bound repository request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	req.Header.Set("Accept", "application/vnd.github.v3+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := c.client.Do(req)
+	recordGitHubQuota(ctx, req, resp, err)
+	if err != nil {
+		return nil, errors.New("repository-read transport failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("repository-read HTTP status %d", resp.StatusCode)
+	}
+	const maxRepoBody = 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRepoBody+1))
+	if err != nil || len(body) > maxRepoBody {
+		return nil, errors.New("invalid or oversized repository-read response")
+	}
+	var repo GitHubRepo
+	if json.Unmarshal(body, &repo) != nil || repo.ID <= 0 {
+		return nil, errors.New("invalid repository-read response")
+	}
+	return &repo, nil
 }
