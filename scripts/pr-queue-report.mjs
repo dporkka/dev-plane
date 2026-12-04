@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Read-only, fail-closed portfolio PR inventory. No repository mutations.
+import { collectDelivery } from "./pr-delivery-report.mjs";
 const DEFAULT_REPOS = 'dporkka/adacavo,nulang-org/nulang,dporkka/nulang-cloud,dporkka/dev-plane';
 const PAGE_SIZE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -242,7 +243,7 @@ async function getEvidence(repo, pr, getJson) {
   return diagnoseChecks(checkRuns.check_runs, statuses.statuses);
 }
 
-export async function collectPortfolio(repos, getJson, { now = new Date(), days = 7, staleDays = 3, maxPages = 20, inspect = 5 } = {}) {
+export async function collectPortfolio(repos, getJson, { now = new Date(), days = 7, staleDays = 3, maxPages = 20, inspect = 5, delivery = false } = {}) {
   const since = new Date(now.getTime() - days * DAY_MS);
   const reports = [];
   for (const repo of repos) {
@@ -255,6 +256,7 @@ export async function collectPortfolio(repos, getJson, { now = new Date(), days 
       pr.ci = diagnosis.status;
       pr.ciDiagnosis = diagnosis;
     }
+    if (delivery) report.delivery = await collectDelivery(repo, getJson, { since: since.toISOString(), until: now.toISOString(), maxPages });
     reports.push(report);
   }
   return { generatedAt: now.toISOString(), since: since.toISOString(),
@@ -389,6 +391,14 @@ export function formatMarkdown(data, { show = 10 } = {}) {
     lines.push(`| ${r.repo} | ${r.counts.created} | ${r.counts.merged} | ${r.counts.open} | ${r.counts.closedUnmerged} | ${r.inventory.open} | ${r.inventory.draft} | ${r.inventory.stale} |`);
   }
   lines.push('');
+  if (data.reports.some(r => r.delivery)) {
+    lines.push('### Observed merge events (not deployments)', '', 'UTC half-open reporting window; includes earlier-created PRs. Non-atomic GitHub observation; creation-to-merge lead time, nearest rank.', '', '| Repository | Merged in window | P50 hours | P90 hours |', '|---|---:|---:|---:|');
+    for (const r of data.reports) {
+      const d = r.delivery;
+      lines.push(d ? `| ${r.repo} | ${d.merged} | ${d.leadTimeHours.p50 ?? 'N/A'} | ${d.leadTimeHours.p90 ?? 'N/A'} |` : `| ${r.repo} | N/A | N/A | N/A |`);
+    }
+    lines.push('');
+  }
   for (const r of data.reports) {
     lines.push(`## ${r.repo}`, 'Priority queue (non-draft first, then oldest updates). No merge authorization implied.', '');
     if (r.integrationRoots?.length) {
@@ -443,8 +453,8 @@ async function main(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (!['--repos', '--days', '--stale-days', '--max-pages', '--inspect', '--show', '--format', '--integration-plan'].includes(k) || !argv[i + 1]) {
-      throw new Error(`Invalid argument ${k}; expected --repos/--days/--stale-days/--max-pages/--inspect/--show/--format/--integration-plan followed by value`);
+    if (!['--repos', '--days', '--stale-days', '--max-pages', '--inspect', '--show', '--format', '--integration-plan', '--delivery'].includes(k) || !argv[i + 1]) {
+      throw new Error(`Invalid argument ${k}; expected --repos/--days/--stale-days/--max-pages/--inspect/--show/--format/--integration-plan/--delivery followed by value`);
     }
     opts[k] = argv[++i];
   }
@@ -456,7 +466,9 @@ async function main(argv) {
   const show = positiveNumber(opts['--show'] ?? 10, 'show', { allowZero: true });
   const format = opts['--format'] ?? 'markdown';
   if (!['markdown', 'json'].includes(format)) throw new Error('Format must be markdown or json');
-  let data = await collectPortfolio(repos, apiGet, { days, staleDays, maxPages, inspect });
+  const delivery = opts['--delivery'] ?? 'false';
+  if (!['true', 'false'].includes(delivery)) throw new Error('Delivery must be true or false');
+  let data = await collectPortfolio(repos, apiGet, { days, staleDays, maxPages, inspect, delivery: delivery === 'true' });
   if (opts['--integration-plan']) {
     const {readFile} = await import('node:fs/promises');
     data = attachIntegrationPlan(data, JSON.parse(await readFile(opts['--integration-plan'], 'utf8')), {requireFresh:true});
