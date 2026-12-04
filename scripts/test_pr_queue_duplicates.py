@@ -4,6 +4,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from pr_queue_duplicates import analyze, load_inventory
 
@@ -29,8 +30,9 @@ class DuplicateTests(unittest.TestCase):
         self.other = self.commit('other', self.base)
 
     def git(self, *args, stdin=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         return subprocess.check_output(['git', '-C', str(self.repo), *args],
-                                       input=stdin, text=True).strip()
+                                       input=stdin, text=True, env=env).strip()
 
     def commit(self, msg, *parents):
         return self.git('commit-tree', self.tree,
@@ -39,6 +41,21 @@ class DuplicateTests(unittest.TestCase):
     def node(self, n, head, base='main'):
         return dict(number=n, head=head, head_repo=REPO, head_branch='topic-'+str(n),
                     base=base, base_repo=REPO, base_sha=self.base)
+
+    def test_fixture_git_ignores_inherited_repository_location(self):
+        victim = self.root / 'unrelated'
+        victim.mkdir()
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        def victim_git(*args):
+            return subprocess.check_output(['git', '-C', str(victim), *args],
+                                           env=clean_env, text=True).strip()
+        victim_git('init', '-q')
+        victim_git('config', 'user.name', 'Unrelated sentinel')
+        with patch.dict(os.environ, {'GIT_DIR': str(victim / '.git'),
+                                     'GIT_WORK_TREE': str(victim)}):
+            self.git('config', 'user.name', 'Fixture only')
+        self.assertEqual(victim_git('config', 'user.name'), 'Unrelated sentinel')
+        self.assertEqual(self.git('config', 'user.name'), 'Fixture only')
 
     def test_real_merge_ancestry_exact_head_duplicates_and_unrelated_tip(self):
         nodes = [self.node(1,self.a), self.node(2,self.b,'topic-1'),
