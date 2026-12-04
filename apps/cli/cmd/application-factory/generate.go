@@ -77,61 +77,14 @@ func generate(in io.Reader, parent string) (GenerationReceipt, error) {
 	if err != nil {
 		return GenerationReceipt{}, err
 	}
-	// The manifest slug is also a Go module path element. Go rejects
-	// reserved Windows device names even on other operating systems.
-	if reservedGoModuleName(p.Name) {
-		return GenerationReceipt{}, fmt.Errorf("application name is a reserved Go module path element: %s", p.Name)
-	}
-	planBytes, err := json.Marshal(p)
+	r, files, err := renderPlan(p)
 	if err != nil {
 		return GenerationReceipt{}, err
 	}
-	r := GenerationReceipt{Version: 1, PlanSHA256: digest(planBytes), Qualification: "pending"}
-	files := map[string][]byte{}
-	registry := providerRegistry()
-	for _, s := range p.Steps {
-		var found *provider
-		for i := range registry {
-			candidate := &registry[i]
-			if candidate.Step == s.ID && candidate.ID == s.Provider {
-				found = candidate
-				break
-			}
-		}
-		if found == nil || found.ContractVersion != p.Version {
-			return GenerationReceipt{}, fmt.Errorf("provider unavailable for generation: %s/%s", s.ID, s.Provider)
-		}
-		r.Providers = append(r.Providers, *found)
-		for _, pin := range found.Templates {
-			if _, ok := files[pin.Path]; ok {
-				return GenerationReceipt{}, fmt.Errorf("duplicate output: %s", pin.Path)
-			}
-			if !filepath.IsLocal(pin.Path) {
-				return GenerationReceipt{}, fmt.Errorf("unsafe output path: %s", pin.Path)
-			}
-			data, err := templates.ReadFile(pin.Source)
-			if err != nil {
-				return GenerationReceipt{}, err
-			}
-			if err = verifyPin(pin, data); err != nil {
-				return GenerationReceipt{}, err
-			}
-			files[pin.Path] = []byte(strings.ReplaceAll(string(data), "{{name}}", p.Name))
-		}
+	paths := make([]string, 0, len(r.Files))
+	for _, f := range r.Files {
+		paths = append(paths, f.Path)
 	}
-	paths := make([]string, 0, len(files))
-	for name := range files {
-		paths = append(paths, name)
-	}
-	sort.Strings(paths)
-	for _, name := range paths {
-		r.Files = append(r.Files, generatedFile{name, digest(files[name])})
-	}
-	tree, err := json.Marshal(r.Files)
-	if err != nil {
-		return GenerationReceipt{}, err
-	}
-	r.TreeSHA256 = digest(tree)
 	// The parent is chosen by the local caller, never the manifest.
 	// All generation happens inside a fresh, private directory.
 	if parent == "" {
@@ -186,4 +139,64 @@ func reservedGoModuleName(name string) bool {
 		return true
 	}
 	return len(name) == 4 && (strings.HasPrefix(name, "com") || strings.HasPrefix(name, "lpt")) && name[3] >= '1' && name[3] <= '9'
+}
+
+// renderPlan derives only trusted embedded content; it never touches the filesystem.
+func renderPlan(p Plan) (GenerationReceipt, map[string][]byte, error) {
+	// The manifest slug is also a Go module path element. Go rejects
+	// reserved Windows device names even on other operating systems.
+	if reservedGoModuleName(p.Name) {
+		return GenerationReceipt{}, nil, fmt.Errorf("application name is a reserved Go module path element: %s", p.Name)
+	}
+	planBytes, err := json.Marshal(p)
+	if err != nil {
+		return GenerationReceipt{}, nil, err
+	}
+	r := GenerationReceipt{Version: 1, PlanSHA256: digest(planBytes), Qualification: "pending"}
+	files := map[string][]byte{}
+	registry := providerRegistry()
+	for _, s := range p.Steps {
+		var found *provider
+		for i := range registry {
+			candidate := &registry[i]
+			if candidate.Step == s.ID && candidate.ID == s.Provider {
+				found = candidate
+				break
+			}
+		}
+		if found == nil || found.ContractVersion != p.Version {
+			return GenerationReceipt{}, nil, fmt.Errorf("provider unavailable for generation: %s/%s", s.ID, s.Provider)
+		}
+		r.Providers = append(r.Providers, *found)
+		for _, pin := range found.Templates {
+			if _, ok := files[pin.Path]; ok {
+				return GenerationReceipt{}, nil, fmt.Errorf("duplicate output: %s", pin.Path)
+			}
+			if !filepath.IsLocal(pin.Path) {
+				return GenerationReceipt{}, nil, fmt.Errorf("unsafe output path: %s", pin.Path)
+			}
+			data, err := templates.ReadFile(pin.Source)
+			if err != nil {
+				return GenerationReceipt{}, nil, err
+			}
+			if err = verifyPin(pin, data); err != nil {
+				return GenerationReceipt{}, nil, err
+			}
+			files[pin.Path] = []byte(strings.ReplaceAll(string(data), "{{name}}", p.Name))
+		}
+	}
+	paths := make([]string, 0, len(files))
+	for name := range files {
+		paths = append(paths, name)
+	}
+	sort.Strings(paths)
+	for _, name := range paths {
+		r.Files = append(r.Files, generatedFile{name, digest(files[name])})
+	}
+	tree, err := json.Marshal(r.Files)
+	if err != nil {
+		return GenerationReceipt{}, nil, err
+	}
+	r.TreeSHA256 = digest(tree)
+	return r, files, nil
 }
