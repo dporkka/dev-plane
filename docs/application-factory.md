@@ -78,3 +78,40 @@ requires independent review and human approval. A generated contract does
 not itself schedule verification. Only real verifier execution evidence
 can establish the status of executable gates. Never treat a scaffold receipt
 as qualification, independent review, or deployment authorization.
+
+### Exact-commit handoff command
+
+```sh
+cd apps/cli
+go run ./cmd/application-factory handoff /path/to/generation-receipt.json /path/to/trusted-local-checkout owner/repository FULL_COMMIT_SHA < ../../docs/examples/application-factory-go.json
+```
+
+This read-only command recomputes the pinned generation plan and receipt
+without writing a new scaffold. It requires a bounded regular receipt file containing canonical JSON (the JSON
+printed by the factory, optionally compacted), ignores its informational
+workspace path, and verifies the full candidate commit at the checkout's
+HEAD. The candidate must be the initial root commit, checked from its raw
+commit header rather than shallow history. Actual Git object types and each
+committed regular file SHA-256 must match; unexpected
+paths, missing files, symlinks, executable files, non-blob objects, later
+commits, and changed HEAD fail closed.
+The caller must supply a trusted local checkout and repository identity; this
+does not prove remote repository ownership, cleanliness, or authorization.
+The verifier must independently check its own exact clean checkout.
+
+The result is a versioned handoff envelope containing the plan/content
+digests, exact candidate SHA, changed paths, and the existing
+`repoprotocol.WorkItem`. The deterministic work item starts in **draft** state,
+with a high risk classification and explicit fast, full, independent_review,
+and human_approval gates. Its base SHA is the initial generated commit. The
+command does not persist, claim, schedule, or approve that work item. The
+existing scheduler rejects drafts; a separately authorized admission path
+must validate repository identity, current head, ownership, resources, and
+idempotency before promoting it. It must not upsert a draft over an existing
+claimed or completed item. No verifier evidence is manufactured.
+
+External provider integrations must be separately authorized and pinned.
+Private or premium code must remain in the entitled checkout or private
+artifact store; a public registry may expose only approved public metadata.
+The handoff currently covers the embedded Go scaffold, not arbitrary external
+provider content or deployed applications.
