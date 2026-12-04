@@ -15,9 +15,10 @@ func TestGitleaksExecutionSafety(t *testing.T) {
 	}{
 		{"failed process", "exit 2", true},
 		{"missing report", "exit 0", true},
-		{"null report", `printf 'null' > "$report"`, true},
-		{"valid report", `printf '[]' > "$report"; printf 'sensitive-example'`, false},
-		{"sanitized environment", `test -z "$SECURITYSCAN_TEST_TOKEN" || exit 2; printf '[]' > "$report"`, false},
+		{"oversized report", `head -c 33554433 /dev/zero`, true},
+		{"null report", `printf 'null'`, true},
+		{"valid report", `test "$report" = - || exit 2; printf '[]'; printf 'sensitive-example' >&2`, false},
+		{"sanitized environment", `test -z "$SECURITYSCAN_TEST_TOKEN" || exit 2; printf '[]'`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SECURITYSCAN_TEST_TOKEN", "synthetic-test-secret")
@@ -35,5 +36,16 @@ func TestGitleaksExecutionSafety(t *testing.T) {
 				t.Fatal("raw scanner output persisted")
 			}
 		})
+	}
+}
+
+func TestGitleaksRejectsEmptyWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "scanner")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --report-path ]; then shift; if [ \"$1\" = - ]; then printf '[]'; else printf '[]' > \"$1\"; fi; fi; shift; done\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&GitleaksScanner{binary: bin}).Scan(context.Background(), ScanRequest{}); err == nil {
+		t.Fatal("empty workspace accepted")
 	}
 }
