@@ -34,19 +34,19 @@ type GitHubUser struct {
 
 // GitHubRepo represents a GitHub repository.
 type GitHubRepo struct {
-	ID          int64     `json:"id"`
-	Name        string    `json:"name"`
-	FullName    string    `json:"full_name"`
-	Description string    `json:"description"`
-	Private     bool      `json:"private"`
-	CloneURL    string    `json:"clone_url"`
-	SSHURL      string    `json:"ssh_url"`
-	HTMLURL     string    `json:"html_url"`
-	DefaultBranch string  `json:"default_branch"`
-	Language    string    `json:"language"`
-	Stargazers  int       `json:"stargazers_count"`
-	PushedAt    time.Time `json:"pushed_at"`
-	Permissions struct {
+	ID            int64     `json:"id"`
+	Name          string    `json:"name"`
+	FullName      string    `json:"full_name"`
+	Description   string    `json:"description"`
+	Private       bool      `json:"private"`
+	CloneURL      string    `json:"clone_url"`
+	SSHURL        string    `json:"ssh_url"`
+	HTMLURL       string    `json:"html_url"`
+	DefaultBranch string    `json:"default_branch"`
+	Language      string    `json:"language"`
+	Stargazers    int       `json:"stargazers_count"`
+	PushedAt      time.Time `json:"pushed_at"`
+	Permissions   struct {
 		Admin bool `json:"admin"`
 		Push  bool `json:"push"`
 		Pull  bool `json:"pull"`
@@ -55,13 +55,13 @@ type GitHubRepo struct {
 
 // GitHubPR represents a GitHub pull request.
 type GitHubPR struct {
-	ID        int64     `json:"id"`
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	State     string    `json:"state"`
-	HTMLURL   string    `json:"html_url"`
-	Head      struct {
+	ID      int64  `json:"id"`
+	Number  int    `json:"number"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	State   string `json:"state"`
+	HTMLURL string `json:"html_url"`
+	Head    struct {
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"head"`
@@ -128,8 +128,8 @@ func NewGitHubGateway(clientID, clientSecret string) *GitHubGateway {
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 		Endpoint: oauth2.Endpoint{
-			AuthURL:   "https://github.com/login/oauth/authorize",
-			TokenURL:  "https://github.com/login/oauth/access_token",
+			AuthURL:  "https://github.com/login/oauth/authorize",
+			TokenURL: "https://github.com/login/oauth/access_token",
 		},
 		Scopes: []string{"repo", "read:org", "user:email"},
 	}
@@ -261,9 +261,9 @@ func (g *GitHubGateway) MergePR(ctx context.Context, token *oauth2.Token, owner,
 func (g *GitHubGateway) CreateDeployment(ctx context.Context, token *oauth2.Token, owner, name, environment, ref string) (*Deployment, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/deployments", g.apiBaseURL, owner, name)
 	payload := map[string]any{
-		"ref":         ref,
-		"environment": environment,
-		"auto_merge":  false,
+		"ref":               ref,
+		"environment":       environment,
+		"auto_merge":        false,
 		"required_contexts": []string{},
 	}
 	body, err := json.Marshal(payload)
@@ -316,6 +316,7 @@ func (g *GitHubGateway) get(ctx context.Context, token *oauth2.Token, url string
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
 	resp, err := client.Do(req)
+	recordGitHubQuota(ctx, req, resp, err)
 	if err != nil {
 		return err
 	}
@@ -341,6 +342,7 @@ func (g *GitHubGateway) post(ctx context.Context, token *oauth2.Token, url strin
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
 	resp, err := client.Do(req)
+	recordGitHubQuota(ctx, req, resp, err)
 	if err != nil {
 		return err
 	}
@@ -366,6 +368,7 @@ func (g *GitHubGateway) put(ctx context.Context, token *oauth2.Token, url string
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
 	resp, err := client.Do(req)
+	recordGitHubQuota(ctx, req, resp, err)
 	if err != nil {
 		return err
 	}
@@ -388,6 +391,7 @@ func (g *GitHubGateway) del(ctx context.Context, token *oauth2.Token, url string
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 
 	resp, err := client.Do(req)
+	recordGitHubQuota(ctx, req, resp, err)
 	if err != nil {
 		return err
 	}
