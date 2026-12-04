@@ -110,14 +110,8 @@ func decodeManifest(r io.Reader) (Manifest, error) {
 	return m, nil
 }
 
-func plan(r io.Reader) (Plan, error) {
-	m, err := decodeManifest(r)
-	if err != nil {
-		return Plan{}, err
-	}
-	// Fixed, declarative dependency graph. No user-controlled commands,
-	// paths, template downloads, or execution are permitted in this phase.
-	deps := map[string][]string{
+func capabilityDependencies() map[string][]string {
+	return map[string][]string{
 		"identity":      {"backend", "database"},
 		"organizations": {"identity"},
 		"authorization": {"organizations"},
@@ -127,6 +121,16 @@ func plan(r io.Reader) (Plan, error) {
 		"notifications": {"identity"},
 		"reporting":     {"authorization"},
 	}
+}
+
+func plan(r io.Reader) (Plan, error) {
+	m, err := decodeManifest(r)
+	if err != nil {
+		return Plan{}, err
+	}
+	// Fixed, declarative dependency graph. No user-controlled commands,
+	// paths, template downloads, or execution are permitted in this phase.
+	deps := capabilityDependencies()
 	requested := map[string]bool{}
 	for _, c := range m.Capabilities {
 		if _, ok := deps[c]; !ok {
@@ -179,6 +183,28 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 1 && args[0] == "capabilities" {
+		return json.NewEncoder(out).Encode(capabilityCatalog())
+	}
+	if len(args) == 6 && args[0] == "verified-lifecycle" {
+		baseline, err := openReceipt(args[1])
+		if err != nil {
+			return err
+		}
+		defer baseline.Close()
+		receipt, err := openReceipt(args[2])
+		if err != nil {
+			return err
+		}
+		defer receipt.Close()
+		report, err := verifiedLifecycle(context.Background(), baseline, in, receipt, args[3], args[4], args[5])
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	}
 	if len(args) == 2 && args[0] == "lifecycle" {
 		baseline, err := openReceipt(args[1])
 		if err != nil {
@@ -227,7 +253,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan | registry | lifecycle <baseline-manifest> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha>")
+		return fmt.Errorf("usage: application-factory plan | registry | capabilities | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha>")
 	}
 	p, err := plan(in)
 	if err != nil {

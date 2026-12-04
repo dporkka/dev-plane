@@ -29,3 +29,17 @@ compatibility. The baseline is declared intent, not verified installed state.
 No operation is executed, authorized, scheduled or approved. A later upgrade
 workflow must bind verified installed receipts and target pins to actual exact
 commits and independently reviewed migration/rollback evidence.
+
+## Receipt-bound comparison and capability catalog
+
+```sh
+application-factory capabilities
+application-factory verified-lifecycle baseline.json receipt.json checkout owner/repo FULL_SHA < desired.json
+```
+
+The catalog shares the planner dependency map and identifies embedded providers
+by version and digest. Its license claims remain unverified. The comparison
+reuses the exact initial-commit handoff verifier and compares pinned providers;
+it rejects unsupported generation and unreconstructible historical receipts.
+It does not inspect deployed state or authorize operations. Public headless
+generation remains the only executable scaffold in this candidate.
