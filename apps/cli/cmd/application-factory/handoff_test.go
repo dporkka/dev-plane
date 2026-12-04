@@ -79,12 +79,12 @@ func TestHandoffRejectsForgedReceipts(t *testing.T) {
 		func(r *GenerationReceipt) { r.Files[0].Path = "../other" },
 		func(r *GenerationReceipt) { r.PlanSHA256 = strings.Repeat("1", 64) },
 	} {
-		var copy GenerationReceipt
-		if err := json.Unmarshal(receiptJSON(t, r), &copy); err != nil {
+		var forged GenerationReceipt
+		if err := json.Unmarshal(receiptJSON(t, r), &forged); err != nil {
 			t.Fatal(err)
 		}
-		change(&copy)
-		if _, err := handoff(context.Background(), strings.NewReader(scaffoldManifest), bytes.NewReader(receiptJSON(t, copy)), dir, "example/inventory", head); err == nil {
+		change(&forged)
+		if _, err := handoff(context.Background(), strings.NewReader(scaffoldManifest), bytes.NewReader(receiptJSON(t, forged)), dir, "example/inventory", head); err == nil {
 			t.Fatal("accepted forged receipt")
 		}
 	}

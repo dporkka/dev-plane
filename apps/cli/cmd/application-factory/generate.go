@@ -108,7 +108,7 @@ func generate(in io.Reader, parent string) (GenerationReceipt, error) {
 	if err != nil {
 		return GenerationReceipt{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for _, name := range paths {
 		if dir := filepath.Dir(name); dir != "." {
 			if err = root.MkdirAll(dir, 0700); err != nil {

@@ -191,12 +191,12 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		defer baseline.Close()
+		defer func() { _ = baseline.Close() }()
 		receipt, err := openReceipt(args[2])
 		if err != nil {
 			return err
 		}
-		defer receipt.Close()
+		defer func() { _ = receipt.Close() }()
 		report, err := verifiedLifecycle(context.Background(), baseline, in, receipt, args[3], args[4], args[5])
 		if err != nil {
 			return err
@@ -210,7 +210,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("open baseline manifest: %w", err)
 		}
-		defer baseline.Close()
+		defer func() { _ = baseline.Close() }()
 		result, err := lifecycle(baseline, in)
 		if err != nil {
 			return err
@@ -224,7 +224,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		defer receipt.Close()
+		defer func() { _ = receipt.Close() }()
 		result, err := handoff(context.Background(), in, receipt, args[2], args[3], args[4])
 		if err != nil {
 			return err
