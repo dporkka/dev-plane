@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func fixturePolicy() (sourcePolicy, fixtureAPI, []byte) {
 	p := sourcePolicy{Version: 1, Provider: "ferrakit", Repository: "example/private", RepositoryID: 7, Principal: "operator", PrincipalID: 9, Commit: commit, Tree: tree, License: "MIT", Entitlement: "private-source-read", Files: []sourcePin{{Path: "scaffolds/example.txt", Blob: oid, SHA256: digest(data)}}}
 	a := fixtureAPI{
 		"user":                  map[string]any{"login": "operator", "id": 9},
-		"repos/example/private": map[string]any{"full_name": "example/private", "id": 7, "private": true, "license": map[string]any{"spdx_id": "MIT"}, "permissions": map[string]any{"pull": true}},
+		"repos/example/private": map[string]any{"full_name": "example/private", "id": 7, "private": true, "visibility": "private", "license": map[string]any{"spdx_id": "MIT"}, "permissions": map[string]any{"pull": true}},
 		"repos/example/private/git/commits/" + commit:              map[string]any{"sha": commit, "tree": map[string]any{"sha": tree}},
 		"repos/example/private/git/trees/" + tree + "?recursive=1": map[string]any{"sha": tree, "truncated": false, "tree": []any{map[string]any{"path": "scaffolds/example.txt", "mode": "100644", "type": "blob", "sha": oid, "size": len(data)}, map[string]any{"path": "scaffolds", "mode": "040000", "type": "tree", "sha": strings.Repeat("d", 40)}}},
 		"repos/example/private/git/blobs/" + oid:                   map[string]any{"sha": oid, "encoding": "base64", "content": base64.StdEncoding.EncodeToString(data), "size": len(data)},
@@ -43,6 +44,9 @@ func fixturePolicy() (sourcePolicy, fixtureAPI, []byte) {
 }
 func privateParent(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("private source resolution requires Linux filesystem permissions")
+	}
 	d := t.TempDir()
 	if err := os.Chmod(d, 0700); err != nil {
 		t.Fatal(err)
@@ -72,7 +76,7 @@ func TestPrivateSourceResolvesPinnedBytes(t *testing.T) {
 	}
 }
 func TestPrivateSourceDeniesMissingEntitlementAndTamper(t *testing.T) {
-	for _, kind := range []string{"entitlement", "principal", "repo", "public", "permission", "license", "commit", "truncated", "mode", "digest", "blob", "path"} {
+	for _, kind := range []string{"entitlement", "principal", "repo", "public", "internal", "missing-visibility", "permission", "license", "commit", "truncated", "mode", "digest", "blob", "path"} {
 		t.Run(kind, func(t *testing.T) {
 			p, a, _ := fixturePolicy()
 			parent := privateParent(t)
@@ -88,6 +92,11 @@ func TestPrivateSourceDeniesMissingEntitlementAndTamper(t *testing.T) {
 				p.RepositoryID = 8
 			case "public":
 				repo["private"] = false
+				repo["visibility"] = "public"
+			case "internal":
+				repo["visibility"] = "internal"
+			case "missing-visibility":
+				delete(repo, "visibility")
 			case "permission":
 				repo["permissions"] = map[string]any{"pull": false}
 			case "license":
@@ -161,5 +170,14 @@ func TestPrivateSourceRejectsNonPrivateParent(t *testing.T) {
 	}
 	if _, err := resolvePrivateSource(context.Background(), p, a, d); err == nil {
 		t.Fatal("non-private parent accepted")
+	}
+}
+
+func TestPrivateSourcePlatformContract(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		return
+	}
+	if _, err := privateSourceParent(t.TempDir()); err == nil {
+		t.Fatal("unsupported platform accepted")
 	}
 }

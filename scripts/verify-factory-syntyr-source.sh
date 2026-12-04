@@ -5,8 +5,8 @@ templates="$root/apps/cli/cmd/application-factory/templates"
 export GH_PROMPT_DISABLED=1
 repo=dporkka/syntyr-css
 commit=e0de60adcb8337cfe545d4b2fa9efff9810ae647
-test "$(gh api "repos/$repo" --jq '[.full_name, .private, .license.spdx_id] | @tsv')" = "$(printf '%s\tfalse\tMIT' "$repo")"
-test "$(gh api "repos/$repo/commits/$commit" --jq '[.sha, .commit.tree.sha] | @tsv')" = "$(printf '%s\t%s' "$commit" 4b21be4d5d6165a27d3945e83d23280f5862de5c)"
+test "$(gh api --hostname github.com "repos/$repo" --jq '[.full_name, .private, .visibility, .license.spdx_id] | @tsv')" = "$(printf '%s\tfalse\tpublic\tMIT' "$repo")"
+test "$(gh api --hostname github.com "repos/$repo/commits/$commit" --jq '[.sha, .commit.tree.sha] | @tsv')" = "$(printf '%s\t%s' "$commit" 4b21be4d5d6165a27d3945e83d23280f5862de5c)"
 # Compare decoded content in memory; no external bytes are written to the repo.
 for path in dist/syntyr.css LICENSE package.json; do
  case "$path" in
@@ -14,7 +14,7 @@ for path in dist/syntyr.css LICENSE package.json; do
   LICENSE) blob=cfd8e3864d289b9fedb5ae62ae829c0388614daf; sha=42f56369ac06362dbfe433d2d50b178bf74c369a55ea22337ab40fd9433521bf; local_file="$templates/syntyr-license.txt";;
   package.json) blob=16895d2275ed1c7da983ee2bf308c4d93d3fab14; sha=456b4277147381bf6b5d966be3917f3854bd279453b050910abdc6767a66b74b; local_file="";;
  esac
- gh api "repos/$repo/contents/$path?ref=$commit" | env -u PYTHONOPTIMIZE python3 -c '
+ gh api --hostname github.com "repos/$repo/contents/$path?ref=$commit" | env -u PYTHONOPTIMIZE python3 -c '
 import base64, hashlib, json, pathlib, sys
 path, blob, expected, local_file = sys.argv[1:]
 data = json.load(sys.stdin)

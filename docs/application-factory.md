@@ -188,7 +188,7 @@ blob ID and SHA-256. License classification is not a substitute for license
 review. It refuses truncated trees, unsafe paths, premium policies, duplicate
 pins, nonregular files, and oversized responses. Each blob is at most 256 KiB,
 with a 1 MiB aggregate cap and at most sixteen files. The operator selects a
-trusted, nonsymlink 0700 parent outside ordinary Git worktrees. Use a local
+trusted, nonsymlink 0700 parent on Linux (other platforms fail closed) outside ordinary Git worktrees. Use a local
 filesystem controlled by the operator, not a shared or attacker-writable
 ancestor. No private code is stored in the public registry. Output is a private
 workspace containing 0600 files and a local provenance receipt, with only the

@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -106,6 +107,9 @@ func validateSourcePolicy(p sourcePolicy) error {
 }
 
 func privateSourceParent(parent string) (string, error) {
+	if runtime.GOOS != "linux" {
+		return "", fmt.Errorf("private source resolution currently requires Linux filesystem permissions")
+	}
 	if parent == "" {
 		return "", fmt.Errorf("private workspace parent required")
 	}
@@ -161,10 +165,11 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	}
 	repoPath := "repos/" + p.Repository
 	var repo struct {
-		FullName string `json:"full_name"`
-		ID       int64
-		Private  bool
-		License  struct {
+		FullName   string `json:"full_name"`
+		ID         int64
+		Private    bool
+		Visibility string
+		License    struct {
 			SPDX string `json:"spdx_id"`
 		}
 		Permissions struct{ Pull bool }
@@ -172,7 +177,7 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	if err = api.get(ctx, repoPath, &repo); err != nil {
 		return "", err
 	}
-	if repo.FullName != p.Repository || repo.ID != p.RepositoryID || !repo.Private || !repo.Permissions.Pull || repo.License.SPDX != p.License {
+	if repo.FullName != p.Repository || repo.ID != p.RepositoryID || !repo.Private || repo.Visibility != "private" || !repo.Permissions.Pull || repo.License.SPDX != p.License {
 		return "", fmt.Errorf("repository identity, visibility, license or read entitlement mismatch")
 	}
 	var commit struct {
@@ -279,7 +284,7 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for name, data := range files {
 		if dir := path.Dir(name); dir != "." {
 			if err = root.MkdirAll(dir, 0700); err != nil {
@@ -312,7 +317,7 @@ func sourcePolicyFile(filename string) (sourcePolicy, error) {
 	if err != nil {
 		return p, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, maxHandoffBytes+1))
 	if err != nil {
 		return p, err
