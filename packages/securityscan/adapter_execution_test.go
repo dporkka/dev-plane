@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLegacyAdapterExecutionSafety(t *testing.T) {
@@ -70,5 +71,39 @@ func TestLegacyReportLimit(t *testing.T) {
 		ReadFrom(io.Reader) (int64, error)
 	}); ok {
 		t.Fatal("ReadFrom can bypass bounded writer")
+	}
+}
+
+func TestLegacyScannerDescendantPipeIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "scanner")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 8 &\nprintf '{\"Results\":[]}'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := (&TrivyScanner{binary: bin}).Scan(ctx, ScanRequest{WorkspacePath: dir}); err == nil {
+		t.Fatal("incomplete child process accepted")
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("descendant pipe blocked scanner cancellation")
+	}
+}
+
+func TestLegacyFindingsExitWithOpenPipeRejected(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "scanner")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 8 &\nprintf '{\"results\":[{\"check_id\":\"test\",\"path\":\"x.go\",\"extra\":{\"severity\":\"ERROR\"}}],\"errors\":[]}'\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if _, err := (&SemgrepScanner{binary: bin}).Scan(ctx, ScanRequest{WorkspacePath: dir}); err == nil {
+		t.Fatal("incomplete report accepted on findings exit")
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("descendant output pipe not bounded")
 	}
 }

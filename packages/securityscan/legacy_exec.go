@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 const maxLegacyReport = 32 << 20
@@ -29,6 +30,14 @@ func isJSONArray(raw []byte) bool { b := bytes.TrimSpace(raw); return len(b) > 0
 // runLegacyScanner limits inherited environment and report size. It is not
 // filesystem or network isolation and is not a trusted admission boundary.
 func runLegacyScanner(ctx context.Context, binary string, args []string, workspace string) (output []byte, exit int, scanErr error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, -1, err
+	}
+	if len(args) == 0 || args[len(args)-1] != "" {
+		return nil, -1, errors.New("invalid scanner argument layout")
+	}
 	if workspace == "" {
 		return nil, -1, errors.New("workspace is required")
 	}
@@ -43,20 +52,19 @@ func runLegacyScanner(ctx context.Context, binary string, args []string, workspa
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
 			output = nil
+			if scanErr == nil && exit != 0 {
+				scanErr = fmt.Errorf("scanner execution exited with exit %d", exit)
+			}
 			exit = -1
-			scanErr = fmt.Errorf("remove private scanner directory: %w", err)
+			scanErr = errors.Join(scanErr, fmt.Errorf("remove private scanner directory: %w", err))
 		}
 	}()
 	args = append(append([]string(nil), args[:len(args)-1]...), abs)
 	cmd := exec.CommandContext(ctx, binary, args...)
+	configureScannerProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "LANG=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
-	var report boundedReport
-	cmd.Stdout = &report
-	err = cmd.Run()
-	if report.overflow {
-		return nil, -1, errors.New("scanner report exceeds limit")
-	}
+	output, err = runBoundedScannerCommand(ctx, cmd)
 	if ctx.Err() != nil {
 		return nil, -1, ctx.Err()
 	}
@@ -67,5 +75,5 @@ func runLegacyScanner(ctx context.Context, binary string, args []string, workspa
 		}
 		exit = exited.ExitCode()
 	}
-	return report.buffer.Bytes(), exit, nil
+	return output, exit, nil
 }

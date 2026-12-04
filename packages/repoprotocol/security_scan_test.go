@@ -47,6 +47,34 @@ func TestSecurityScanEvidenceBindsSignedArtifactAndTrustedInputs(t *testing.T) {
 	if err := VerifySecurityScanEvidence(valid, raw, report, policy, now); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("tenant scope requires signed tenant", func(t *testing.T) {
+		if VerifyTenantSecurityScanEvidence(valid, raw, report, policy, now) == nil {
+			t.Fatal("legacy unscoped receipt accepted for tenant reuse")
+		}
+		scoped := manifest
+		scoped.Inputs.TenantID = "tenant-a"
+		pinned := policy
+		pinned.Inputs.TenantID = "tenant-a"
+		if VerifyTenantSecurityScanEvidence(valid, raw, report, pinned, now) == nil {
+			t.Fatal("signed unscoped manifest accepted with valid tenant pin")
+		}
+		b := encode(scoped)
+		r := signed(b)
+		p := policy
+		p.Inputs = scoped.Inputs
+		if err := VerifyTenantSecurityScanEvidence(r, b, report, p, now); err != nil {
+			t.Fatal(err)
+		}
+		p.Inputs.TenantID = "tenant-b"
+		if VerifyTenantSecurityScanEvidence(r, b, report, p, now) == nil {
+			t.Fatal("cross-tenant signed receipt accepted")
+		}
+		p.Inputs = scoped.Inputs
+		p.Inputs.PolicySHA256 = strings.Repeat("f", 64)
+		if VerifyTenantSecurityScanEvidence(r, b, report, p, now) == nil {
+			t.Fatal("changed execution policy accepted")
+		}
+	})
 	for _, tc := range []struct {
 		name   string
 		change func(*SecurityScanPolicy, *SecurityScanManifest)
@@ -89,5 +117,38 @@ func TestSecurityScanEvidenceBindsSignedArtifactAndTrustedInputs(t *testing.T) {
 	}
 	if VerifySecurityScanEvidence(valid, raw, report, policy, receipt.Record.StartedAt) == nil {
 		t.Fatal("future scan accepted")
+	}
+}
+
+func TestSecurityCacheIdentityRequiresTenantAndExactInputs(t *testing.T) {
+	d := strings.Repeat("a", 64)
+	p := SecurityScanInputs{Repository: "dporkka/dev-plane", HeadSHA: strings.Repeat("b", 40), TreeSHA: strings.Repeat("c", 40), Scanner: "osv-scanner", ExecutableSHA256: d, DatabaseSHA256: d, PolicySHA256: d, ConfigSHA256: d, InputSHA256: d, TenantID: "tenant-a"}
+	key, e := SecurityScanCacheKey(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	again, e := SecurityScanCacheKey(p)
+	if e != nil || key != again {
+		t.Fatal("unstable key")
+	}
+	for _, change := range []func(*SecurityScanInputs){func(x *SecurityScanInputs) { x.TenantID = "tenant-b" }, func(x *SecurityScanInputs) { x.DatabaseSHA256 = strings.Repeat("e", 64) }, func(x *SecurityScanInputs) { x.PolicySHA256 = strings.Repeat("f", 64) }, func(x *SecurityScanInputs) { x.HeadSHA = strings.Repeat("d", 40) }} {
+		q := p
+		change(&q)
+		other, e := SecurityScanCacheKey(q)
+		if e != nil || other == key {
+			t.Fatal("changed input reused cache key", e)
+		}
+	}
+	p.TenantID = ""
+	if _, e := SecurityScanCacheKey(p); e == nil {
+		t.Fatal("missing tenant admitted")
+	}
+}
+
+func TestSecurityCacheRejectsInvalidUTF8Identity(t *testing.T) {
+	d := strings.Repeat("a", 64)
+	p := SecurityScanInputs{TenantID: "tenant\xff", Repository: "dporkka/dev-plane", HeadSHA: strings.Repeat("b", 40), TreeSHA: strings.Repeat("c", 40), Scanner: "osv-scanner", ExecutableSHA256: d, DatabaseSHA256: d, PolicySHA256: d, ConfigSHA256: d, InputSHA256: d}
+	if _, err := SecurityScanCacheKey(p); err == nil {
+		t.Fatal("noncanonical tenant identity accepted")
 	}
 }
