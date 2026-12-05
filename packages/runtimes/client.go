@@ -46,10 +46,14 @@ func (p *RemoteProvider) WithCircuitBreaker(breaker *CircuitBreaker) *RemoteProv
 }
 
 func (p *RemoteProvider) do(req *http.Request) (*http.Response, error) {
+	return p.doWithClient(req, p.client)
+}
+
+func (p *RemoteProvider) doWithClient(req *http.Request, client *http.Client) (*http.Response, error) {
 	if err := p.breaker.Before(); err != nil {
 		return nil, err
 	}
-	resp, err := p.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		p.breaker.RecordFailure()
 		return nil, err
@@ -311,11 +315,32 @@ func (p *RemoteProvider) GetStatus(ctx context.Context, sessionID string) (*Sess
 }
 
 // StreamLogs returns a channel of log lines from a workspace session on the runner.
+// The HTTP client timeout bounds establishment (including error responses), not
+// the lifetime of a successful stream. The caller owns stream cancellation.
 func (p *RemoteProvider) StreamLogs(ctx context.Context, sessionID string) (<-chan LogLine, error) {
+	// Copy the client, retaining transport, redirect policy and cookie jar.
+	// Do not mutate the shared client's timeout or bypass the circuit breaker.
+	streamClient := *p.client
+	timeout := streamClient.Timeout
+	streamClient.Timeout = 0
+	streamCtx, cancel := context.WithCancelCause(ctx)
+	var timer *time.Timer
+	if timeout > 0 {
+		timer = time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			if timer != nil {
+				timer.Stop()
+			}
+			cancel(nil)
+		}
+	}()
 	path := "/v1/workspaces/" + url.PathEscape(sessionID) + "/logs"
 	reqURL := p.baseURL + path
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -324,8 +349,11 @@ func (p *RemoteProvider) StreamLogs(ctx context.Context, sessionID string) (<-ch
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := p.do(req) //nolint:bodyclose // Stream goroutine owns and closes the response body.
+	resp, err := p.doWithClient(req, &streamClient) //nolint:bodyclose // Stream goroutine owns and closes the response body.
 	if err != nil {
+		if cause := context.Cause(streamCtx); cause != nil {
+			return nil, fmt.Errorf("stream logs request: %w", cause)
+		}
 		return nil, fmt.Errorf("stream logs request: %w", err)
 	}
 
@@ -338,15 +366,26 @@ func (p *RemoteProvider) StreamLogs(ctx context.Context, sessionID string) (<-ch
 		return nil, p.readError(resp)
 	}
 
+	// If the establishment deadline raced with the response, fail closed.
+	if timer != nil && !timer.Stop() {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("stream logs request: %w", context.DeadlineExceeded)
+	}
+	if cause := context.Cause(streamCtx); cause != nil {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("stream logs request: %w", cause)
+	}
+	handedOff = true
 	out := make(chan LogLine)
 	go func() {
 		defer close(out)
+		defer cancel(nil)
 		defer func() { _ = resp.Body.Close() }()
 
 		reader := bufio.NewReader(resp.Body)
 		for {
 			select {
-			case <-ctx.Done():
+			case <-streamCtx.Done():
 				return
 			default:
 			}
@@ -370,7 +409,7 @@ func (p *RemoteProvider) StreamLogs(ctx context.Context, sessionID string) (<-ch
 			}
 			select {
 			case out <- logLine:
-			case <-ctx.Done():
+			case <-streamCtx.Done():
 				return
 			}
 		}

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"syscall"
+	"time"
 )
 
 const maxManifestBytes = 64 * 1024
@@ -235,11 +236,13 @@ func plan(r io.Reader) (Plan, error) {
 
 func run(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 2 && args[0] == "verify-private-reference" {
-		result, err := verifyPrivateReference(context.Background(), in, args[1], githubSourceAPI{})
+		// In-process callers provide finite readers. The standalone CLI
+		// uses the process-owned input watchdog in main instead.
+		raw, err := io.ReadAll(io.LimitReader(in, maxManifestBytes+1))
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(result)
+		return writePrivateReference(context.Background(), raw, args[1], githubSourceAPI{}, out)
 	}
 
 	if len(args) == 2 && args[0] == "discover-private" {
@@ -367,7 +370,14 @@ func run(args []string, in io.Reader, out io.Writer) error {
 func main() {
 	// Convert a closed stdout pipe into a write error so run can clean up.
 	signal.Ignore(syscall.SIGPIPE)
-	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+	args := os.Args[1:]
+	var err error
+	if len(args) == 2 && args[0] == "verify-private-reference" {
+		err = runPrivateReferenceProcess(os.Stdin, os.Stdout, args[1], githubSourceAPI{}, 60*time.Second)
+	} else {
+		err = run(args, os.Stdin, os.Stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}

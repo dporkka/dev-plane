@@ -30,27 +30,23 @@ type privateReferenceReceipt struct {
 	DeploymentAuthorized bool   `json:"deployment_authorized"`
 }
 
-func decodePrivateReference(r io.Reader, pin string) (privateReferencePolicy, error) {
+func decodePrivateReference(raw []byte, pin string) (privateReferencePolicy, error) {
 	var p privateReferencePolicy
-	raw, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
-	if err != nil {
-		return p, err
-	}
 	if len(raw) > maxManifestBytes || !sourceSHA256.MatchString(pin) || digest(raw) != pin {
 		return p, fmt.Errorf("private reference size or digest mismatch")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if err = checkMatrixJSON(d, 0); err != nil {
+	if err := checkMatrixJSON(d, 0); err != nil {
 		return p, fmt.Errorf("invalid private reference JSON")
 	}
-	if _, err = d.Token(); err != io.EOF {
+	if _, err := d.Token(); err != io.EOF {
 		return p, fmt.Errorf("trailing private reference data")
 	}
-	if _, err = exactRegistryObject(raw, "version", "reference_sha256", "target", "repository", "repository_id", "principal", "principal_id", "commit", "tree"); err != nil {
+	if _, err := exactRegistryObject(raw, "version", "reference_sha256", "target", "repository", "repository_id", "principal", "principal_id", "commit", "tree"); err != nil {
 		return p, err
 	}
-	if err = json.Unmarshal(raw, &p); err != nil {
+	if err := json.Unmarshal(raw, &p); err != nil {
 		return privateReferencePolicy{}, fmt.Errorf("invalid private reference fields")
 	}
 	if p.Version != 1 || !sourceSHA256.MatchString(p.ReferenceSHA256) || !repositoryID.MatchString(p.Repository) || !sourcePrincipal.MatchString(p.Principal) || p.PrincipalID <= 0 || p.RepositoryID <= 0 || !sourceSHA1.MatchString(p.Commit) || !sourceSHA1.MatchString(p.Tree) || (p.Target != "web" && p.Target != "mobile" && p.Target != "desktop") {
@@ -66,31 +62,14 @@ func decodePrivateReference(r io.Reader, pin string) (privateReferencePolicy, er
 
 // This attests only the operator-pinned GitHub metadata, not reference bytes,
 // redistribution rights, runtime qualification, or authorization to generate.
-func verifyPrivateReference(ctx context.Context, r io.Reader, pin string, api sourceAPI) (privateReferenceReceipt, error) {
+func verifyPrivateReference(ctx context.Context, raw []byte, pin string, api sourceAPI) (privateReferenceReceipt, error) {
 	var result privateReferenceReceipt
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	// CLI stdin is an OS file. Bound stream reads without creating a
-	// goroutine that could remain blocked after the command returns.
-	// Regular files are permitted; their filesystem I/O is not pollable.
-	// In-process callers must supply finite, nonblocking readers.
-	if f, ok := r.(*os.File); ok {
-		info, err := f.Stat()
-		if err != nil {
-			return result, err
-		}
-		if !info.Mode().IsRegular() {
-			deadline, _ := ctx.Deadline()
-			if err := f.SetReadDeadline(deadline); err != nil {
-				return result, fmt.Errorf("private reference input cannot be deadline-bounded: %w", err)
-			}
-			defer f.SetReadDeadline(time.Time{})
-		}
-	}
-	p, err := decodePrivateReference(r, pin)
+	p, err := decodePrivateReference(raw, pin)
 	if err != nil {
 		return result, err
 	}
@@ -135,4 +114,30 @@ func verifyPrivateReference(ctx context.Context, r io.Reader, pin string, api so
 		return result, err
 	}
 	return privateReferenceReceipt{Status: "metadata-verified", PolicySHA256: pin}, nil
+}
+
+// Only the standalone CLI owns the process and may terminate it to interrupt
+// an inherited blocking descriptor. Stop the watchdog before any network
+// call so it cannot orphan a GitHub subprocess. The remaining context budget
+// governs metadata verification. A timeout emits no success receipt.
+func runPrivateReferenceProcess(in io.Reader, out io.Writer, pin string, api sourceAPI, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	timer := time.AfterFunc(timeout, func() { os.Exit(124) })
+	raw, err := io.ReadAll(io.LimitReader(in, maxManifestBytes+1))
+	if !timer.Stop() {
+		os.Exit(124)
+	}
+	if err != nil {
+		return err
+	}
+	return writePrivateReference(ctx, raw, pin, api, out)
+}
+
+func writePrivateReference(ctx context.Context, raw []byte, pin string, api sourceAPI, out io.Writer) error {
+	result, err := verifyPrivateReference(ctx, raw, pin, api)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(result)
 }
