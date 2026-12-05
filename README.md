@@ -127,11 +127,12 @@ Dev Plane can capture task lifecycle events into a local AgentVault inbox:
 
 ```bash
 AGENTVAULT_URL=http://127.0.0.1:47321
-AGENTVAULT_TOKEN=<token printed by agentvault serve>
+AGENTVAULT_TOKEN=<injected vault service credential>
 AGENTVAULT_PROJECT=dev-plane
+AGENTVAULT_ALLOWED_PROJECT_ID=<canonical project UUID>
 ```
 
-When configured, task creation events are posted to AgentVault's `/capture` endpoint. Logging is best-effort; Dev Plane continues working if AgentVault is offline.
+When configured with an explicit project binding, minimal versioned task-creation receipts are posted to AgentVault's `/capture` endpoint. Task titles, descriptions, specs and arbitrary metadata are not exported. Only the bound project is eligible. Plain HTTP is accepted only at a literal loopback address; an authenticated remote gateway must use HTTPS. Redirects are rejected. For admitted tasks the receipt is committed transactionally in the Dev Plane database, then delivered by the API lifecycle worker. AgentVault outages do not block the request. Local outbox persistence failure rolls back the admitted task rather than silently losing its receipt. Delivery is at-least-once with a five-attempt limit, expiring leases, exponential backoff and retained dead letters; the receiving AgentVault must support deterministic external-ID captures. Changing the endpoint or vault project fences old pending rows. Repointing the same URL to a different vault requires explicit operator reconciliation. The destination must be isolated for the admitted project; this is not a multi-tenant authorization service.
 
 ### Dev Plan Brief Handoff
 
