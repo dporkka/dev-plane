@@ -69,6 +69,24 @@ pins and target qualification receipts in the entitled private project;
 neither planning nor catalog discovery grants generation, distribution,
 deployment, paid build, or payment authority.
 
+## Private registry discovery
+
+Pass an operator-selected SHA-256 and the corresponding version-1 JSON
+registry on stdin to `application-factory discover-private <sha256>`.
+Keep the input and output in an access-controlled private workspace, not in
+public Git, logs or CI artifacts. The exact object contains `version`,
+`applications` (entries with `id`, `reference_sha256`, `targets`) and
+`providers` (entries with `id`, `policy_sha256`). Targets are web, mobile
+or desktop; supported provider IDs are go-saas and ferrakit. The catalog is
+bounded and rejects duplicate/unknown keys, duplicate identifiers and
+unsupported targets. Output is a deterministic advisory list of identifiers,
+not the source pins themselves. The supplied digest is an integrity pin,
+not evidence of authenticated access or redistribution permission.
+Discovery never reads source policies, fetches source, generates files,
+grants entitlement or authorizes deployment. Use the existing separate
+private-source resolution command with independently authorized policy and
+qualification evidence before source acquisition.
+
 ## Identity capability planning
 
 See [identity capability contract](application-factory-identity.md) for the optional
