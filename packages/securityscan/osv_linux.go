@@ -464,11 +464,23 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 	if exit != 0 && exit != 1 {
 		return nil, fmt.Errorf("OSV execution failed: exit %d", exit)
 	}
-	want, err := osvInventory(expected)
-	if err != nil {
+	if _, err := osvInventory(expected); err != nil {
 		return nil, err
 	}
-	if err = validateOSVJSON(raw); err != nil {
+	want := make(map[OSVSBOMPackage]bool, len(expected))
+	for _, p := range expected {
+		want[OSVSBOMPackage{"npm", p.Name, p.Version}] = true
+	}
+	return parseOSVInventoryReport(exit, raw, want, "package-lock.json", "lockfile", false)
+}
+
+// The shared parser verifies complete inventory and verdict shape. It does not
+// establish the authenticity of a scanner or the completeness of its database.
+func parseOSVInventoryReport(exit int, raw []byte, want map[OSVSBOMPackage]bool, filename, sourceType string, sbom bool) (*ScanResult, error) {
+	if exit != 0 && exit != 1 {
+		return nil, fmt.Errorf("OSV execution failed: exit %d", exit)
+	}
+	if err := validateOSVJSON(raw); err != nil {
 		return nil, err
 	}
 	report, err := osvObject(raw, "results", "experimental_config")
@@ -501,7 +513,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 		return nil, err
 	}
 	packages, err := osvArray(source["packages"])
-	if err != nil || osvString(origin["path"]) != "/input/package-lock.json" || osvString(origin["type"]) != "lockfile" || len(packages) != len(want) {
+	if err != nil || osvString(origin["path"]) != "/input/"+filename || osvString(origin["type"]) != sourceType || len(packages) != len(want) {
 		return nil, errors.New("OSV package coverage mismatch")
 	}
 	findings := []Finding{}
@@ -514,8 +526,8 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 		if err != nil {
 			return nil, err
 		}
-		id := OSVPackage{osvString(info["name"]), osvString(info["version"])}
-		if osvString(info["ecosystem"]) != "npm" || !want[id] {
+		id := OSVSBOMPackage{osvString(info["ecosystem"]), osvString(info["name"]), osvString(info["version"])}
+		if !want[id] {
 			return nil, errors.New("unexpected OSV package")
 		}
 		if d, ok := info["deprecated"]; ok && string(d) != "false" {
@@ -525,9 +537,11 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 			value := osvString(p)
 			base, query, has := strings.Cut(value, "?")
 			decoded, e := url.PathUnescape(base)
-			if e != nil || decoded != "pkg:npm/"+id.Name+"@"+id.Version || (has && query != "source=PUBLIC_REGISTRY") {
+			if e != nil || decoded != id.purl() || (has && (sbom || query != "source=PUBLIC_REGISTRY")) {
 				return nil, errors.New("OSV package URL identity mismatch")
 			}
+		} else if sbom {
+			return nil, errors.New("missing SBOM report package URL")
 		}
 		if g, ok := pkg["dependency_groups"]; ok {
 			groups, e := osvArray(g)
@@ -574,7 +588,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 				return nil, errors.New("invalid or duplicate OSV finding")
 			}
 			seen[rule] = true
-			findings = append(findings, Finding{Rule: rule, File: "package-lock.json", Severity: SeverityHigh, Confidence: ConfidenceHigh, PackageName: id.Name, PackageVersion: id.Version, Message: "OSV advisory matched " + id.Name + "@" + id.Version})
+			findings = append(findings, Finding{Rule: rule, File: filename, Severity: SeverityHigh, Confidence: ConfidenceHigh, PackageName: id.Name, PackageVersion: id.Version, PackageEcosystem: id.Ecosystem, Message: "OSV advisory matched " + id.Name + "@" + id.Version})
 		}
 		if g, ok := pkg["groups"]; ok {
 			groups, e := osvArray(g)
@@ -614,7 +628,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 					if json.Unmarshal(raw, &severity) != nil || string(raw) == "null" {
 						return nil, errors.New("invalid OSV severity metadata")
 					}
-					if !validOSVSeverity(severity) {
+					if !validOSVSeverity(severity) && !(sbom && severity == "") {
 						return nil, errors.New("invalid OSV severity score")
 					}
 				}
