@@ -107,7 +107,7 @@ func checkHistoricalMigration027(t *testing.T, database *DB, legacy bool) {
 			t.Fatal(err)
 		}
 		v, err := goose.GetDBVersion(database.DB)
-		if err != nil || v != 35 {
+		if err != nil || v != 36 {
 			t.Fatalf("canonical upgrade: %d %v", v, err)
 		}
 		rows, err := database.Query("SELECT effect_id, preparation_id, work_item_id, claim_generation, receipt_payload, signature_hex, issuer_key_sha256, created_at FROM factory_checkpoint_evidence WHERE 1=0")

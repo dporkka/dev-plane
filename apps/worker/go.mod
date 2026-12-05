@@ -25,6 +25,7 @@ require (
 )
 
 require (
+	github.com/ai-dev-control-plane/execution v0.0.0
 	github.com/ai-dev-control-plane/securityscan v0.0.0 // indirect
 	github.com/klauspost/compress v1.18.7 // indirect
 	github.com/lib/pq v1.12.3 // indirect
@@ -55,3 +56,5 @@ replace (
 	github.com/ai-dev-control-plane/scheduler => ../../packages/scheduler
 	github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan
 )
+
+replace github.com/ai-dev-control-plane/execution => ../../packages/execution

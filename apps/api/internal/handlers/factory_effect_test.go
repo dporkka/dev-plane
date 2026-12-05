@@ -3,9 +3,13 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"github.com/ai-dev-control-plane/execution"
+	"github.com/lib/pq"
 	"github.com/pressly/goose/v3"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 	"time"
 )
@@ -38,6 +42,54 @@ func checkFactorySyntheticEffect(t *testing.T, db *sql.DB) {
 	if _, _, e = h.recordFactorySyntheticEffect(ctx, req, prep, c, now, 1, []byte("changed")); e == nil {
 		t.Fatal("changed operation replay accepted")
 	}
+	// Two actual connection paths contend on the same effect identity.
+	// Serializable losers may retry; no loser can publish a second result.
+	type result struct {
+		receipt execution.EffectReceipt
+		replay  bool
+		err     error
+	}
+	results := make(chan result, 4)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	raceCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			r, replay, err := h.recordFactorySyntheticEffect(raceCtx, req, prep, c, now, 3, []byte("concurrent fixture"))
+			results <- result{r, replay, err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	var committed execution.EffectReceipt
+	winners := 0
+	for r := range results {
+		if r.err != nil {
+			var pg *pq.Error
+			if !errors.As(r.err, &pg) || pg.Code != "40001" {
+				t.Fatalf("unexpected concurrent effect error: %v", r.err)
+			}
+			continue
+		}
+		if !r.replay {
+			winners++
+			committed = r.receipt
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("fresh commits: %d", winners)
+	}
+	for i := 0; i < 4; i++ {
+		r, replay, err := h.recordFactorySyntheticEffect(ctx, req, prep, c, now, 3, []byte("concurrent fixture"))
+		if err != nil || !replay || r != committed {
+			t.Fatalf("durable concurrent replay: %v %v %v", r, replay, err)
+		}
+	}
 	next, e := h.claimFactoryWork(ctx, req, prep, ids[0], "worker-next", now.Add(time.Minute), time.Minute)
 	if e != nil {
 		t.Fatal(e)
@@ -56,7 +108,7 @@ func checkFactorySyntheticEffect(t *testing.T, db *sql.DB) {
 	if _, _, e = h.recordFactorySyntheticEffect(ctx, req, prep, next, now.Add(time.Minute), 2, []byte("fixture")); e == nil {
 		t.Fatal("revoked effect admitted")
 	}
-	for table, want := range map[string]int{"factory_synthetic_effects": 1, "agent_runs": 0, "model_attempt_authorities": 0} {
+	for table, want := range map[string]int{"factory_synthetic_effects": 2, "agent_runs": 0, "model_attempt_authorities": 0} {
 		var n int
 		if e = db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); e != nil || n != want {
 			t.Fatal(table, n, e)
