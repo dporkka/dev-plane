@@ -59,7 +59,7 @@ func TestCheckpointVerifierCrashChild(t *testing.T) {
 	}
 }
 
-func startCheckpointCrashChild(t *testing.T, ctx context.Context, fixtureURL *url.URL, cert tls.Certificate, clients ...*x509.Certificate) (string, func()) {
+func startCheckpointCrashChild(ctx context.Context, t *testing.T, fixtureURL *url.URL, cert tls.Certificate, clients ...*x509.Certificate) (string, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	var certBytes, caBytes bytes.Buffer
