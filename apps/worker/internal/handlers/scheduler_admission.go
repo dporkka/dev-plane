@@ -346,14 +346,12 @@ func (a *SchedulerAdmission) loadRunningClaims(ctx context.Context, candidate sc
 	for rows.Next() {
 		var claim rawClaim
 		if err := rows.Scan(&claim.id, &claim.metadata); err != nil {
-			rows.Close()
-			return nil, false, fmt.Errorf("scan running scheduler claim: %w", err)
+			return nil, false, fmt.Errorf("scan running scheduler claim: %w", errors.Join(err, rows.Close()))
 		}
 		rawClaims = append(rawClaims, claim)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, false, fmt.Errorf("iterate running scheduler claims: %w", err)
+		return nil, false, fmt.Errorf("iterate running scheduler claims: %w", errors.Join(err, rows.Close()))
 	}
 	if err := rows.Close(); err != nil {
 		return nil, false, fmt.Errorf("close running scheduler claims: %w", err)
@@ -454,16 +452,4 @@ func applySchedulerDefaults(config *schedulerConfig) {
 	if config.MemoryMB <= 0 {
 		config.MemoryMB = 1024
 	}
-}
-
-func parseSchedulerCapacity(maxParallel int, cpu float64, memoryMB int) SchedulerCapacity {
-	return SchedulerCapacity{
-		MaxParallel: maxParallel,
-		CPU:         cpu,
-		MemoryMB:    memoryMB,
-	}
-}
-
-func schedulerReason(reason string) string {
-	return strings.TrimSpace(reason)
 }
