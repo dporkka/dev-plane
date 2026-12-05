@@ -72,7 +72,7 @@ LLMs, frontend, SSG, styling, registrar, DNS, caching, durable workflow, mobile
 and desktop, CRM, forms, analytics, search console/audit, and commercial
 capabilities. Names are candidates, not available accounts or working adapters.
 
-- Fastify (Adacavo architecture), Go (Vertigo resource-based SaaS), Rust
+- Fastify (independent foundation candidate; Adacavo architecture reference only), Go (Vertigo resource-based SaaS), Rust
   (Ferrakit), NuLang, and no backend (Hugo, Astro, Eleventy, Zola as separate
   SSG selection).
 - Neon, Supabase, self-hosted PostgreSQL, Turso Cloud, Turso self-hosted,
@@ -119,7 +119,7 @@ rights, exact source custody and independent tests.
   creation, packaging, validation, distribution and analytics. Keep this
   capability private unless the authorized source policy and exact license
   admission permit redistribution. No private source is bundled here.
-- Adacavo: Fastify/TypeScript API and tenant workflow reference; Websyt.dev:
+- Adacavo: architectural reference only; no source copying or scaffold acquisition; Websyt.dev:
   pricing, credits, affiliate and QA reference; Ferrakit: Rust foundation;
   Syntyr: CSS and UI primitives. Existing private discovery and generation
   gates remain the source of actual readiness.
@@ -170,3 +170,5 @@ existing manifest parser and provider registry. An advisory document must not
 be accepted as a generation manifest, nor may its output provide a grant.
 No registration, billing, publishing, deployment or external write is
 authorized by this interface.
+
+See [Independent TypeScript application foundation](application-factory-fastify-foundation.md) for the explicit source boundary and standalone scaffold.
