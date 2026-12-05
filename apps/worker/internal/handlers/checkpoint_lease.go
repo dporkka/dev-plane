@@ -38,7 +38,13 @@ type workerCheckpointResolver func(context.Context, *sql.Tx, workerCheckpointSco
 // recordWorkerCheckpoint records evidence only for the actual run lease.
 // It neither acquires authority nor authorizes retries after lease expiry.
 func (m *RunLeaseManager) recordWorkerCheckpoint(ctx context.Context, run, token string, r buildrecipe.CheckpointReceipt, sig []byte, resolve workerCheckpointResolver) (bool, error) {
-	if m == nil || m.db == nil || resolve == nil || run == "" || token == "" || r.Intent.RunID != run || len(sig) != ed25519.SignatureSize || r.ArtifactBytes < 0 || r.ArtifactBytes > workerCheckpointMaxArtifact {
+	return m.recordWorkerCheckpointWithLock(ctx, run, token, r, sig, resolve, lockWorkerCheckpointRun)
+}
+
+type workerCheckpointRunLock func(context.Context, *sql.Tx, string, string) (sql.NullTime, error)
+
+func (m *RunLeaseManager) recordWorkerCheckpointWithLock(ctx context.Context, run, token string, r buildrecipe.CheckpointReceipt, sig []byte, resolve workerCheckpointResolver, lock workerCheckpointRunLock) (bool, error) {
+	if m == nil || m.db == nil || resolve == nil || lock == nil || run == "" || token == "" || r.Intent.RunID != run || len(sig) != ed25519.SignatureSize || r.ArtifactBytes < 0 || r.ArtifactBytes > workerCheckpointMaxArtifact {
 		return false, ErrRunLeaseUnavailable
 	}
 	raw, err := json.Marshal(r)
@@ -55,21 +61,8 @@ func (m *RunLeaseManager) recordWorkerCheckpoint(ctx context.Context, run, token
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Lock the existing run row without changing token, status or heartbeat.
-	// PostgreSQL takes a row write lock; SQLite serializes writers.
-	result, err := tx.ExecContext(ctx, "UPDATE agent_runs SET execution_lease_token=execution_lease_token WHERE id=$1 AND execution_lease_token=$2 AND status='running' AND recovery_review_required_at IS NULL", run, token)
+	expiry, err := lock(ctx, tx, run, token)
 	if err != nil {
-		return false, err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if n != 1 {
-		return false, ErrRunLeaseUnavailable
-	}
-	var expiry sql.NullTime
-	if err = tx.QueryRowContext(ctx, "SELECT execution_lease_expires_at FROM agent_runs WHERE id=$1", run).Scan(&expiry); err != nil {
 		return false, err
 	}
 	current, err := m.checkpointDatabaseNow(ctx, tx)
@@ -156,4 +149,25 @@ func (m *RunLeaseManager) checkpointDatabaseNow(ctx context.Context, tx *sql.Tx)
 	default:
 		return time.Time{}, ErrRunLeaseUnavailable
 	}
+}
+
+func lockWorkerCheckpointRun(ctx context.Context, tx *sql.Tx, run, token string) (sql.NullTime, error) {
+	// Lock the existing run row without changing token, status or heartbeat.
+	// PostgreSQL takes a row write lock; SQLite serializes writers.
+	result, err := tx.ExecContext(ctx, "UPDATE agent_runs SET execution_lease_token=execution_lease_token WHERE id=$1 AND execution_lease_token=$2 AND status='running' AND recovery_review_required_at IS NULL", run, token)
+	if err != nil {
+		return sql.NullTime{}, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return sql.NullTime{}, err
+	}
+	if n != 1 {
+		return sql.NullTime{}, ErrRunLeaseUnavailable
+	}
+	var expiry sql.NullTime
+	if err = tx.QueryRowContext(ctx, "SELECT execution_lease_expires_at FROM agent_runs WHERE id=$1", run).Scan(&expiry); err != nil {
+		return sql.NullTime{}, err
+	}
+	return expiry, nil
 }
