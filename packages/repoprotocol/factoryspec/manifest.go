@@ -106,6 +106,25 @@ func decodeManifest(r io.Reader) (Manifest, error) {
 
 func CapabilityDependencies() map[string][]string {
 	return map[string][]string{
+		"resource-schema":         {"backend"},
+		"module-composition":      {"backend"},
+		"resource-generation":     {"resource-schema", "module-composition", "resource-crud"},
+		"resource-introspection":  {"resource-schema"},
+		"generated-admin":         {"resource-crud", "resource-schema", "authorization"},
+		"operation-receipts":      {"database", "authorization", "audit"},
+		"durable-import-preview":  {"import-export", "resource-schema", "authorization"},
+		"durable-import-commit":   {"durable-import-preview", "operation-receipts"},
+		"transactional-outbox":    {"jobs", "database", "audit"},
+		"job-scheduling":          {"jobs"},
+		"application-preflight":   {"backend", "database"},
+		"migration-planning":      {"application-preflight", "database"},
+		"contract-conformance":    {"backend"},
+		"application-upgrade":     {"migration-planning", "contract-conformance"},
+		"deterministic-packaging": {"contract-conformance", "application-preflight"},
+		"billing-conformance":     {"entitlements", "usage-metering", "operation-receipts", "contract-conformance"},
+		"server-rendered-profile": {"generated-admin", "application-preflight"},
+		"rich-client-profile":     {"api-client", "resource-schema", "application-preflight"},
+
 		"data-source-registry":       {"integrations", "audit"},
 		"source-governance":          {"data-source-registry", "authorization", "audit"},
 		"acquisition-budget":         {"source-governance", "usage-metering"},
@@ -194,6 +213,56 @@ func CapabilityDependencies() map[string][]string {
 	}
 }
 
+// validateCapabilityGraph checks the entire fixed catalog before planning.
+// Only the database and backend steps exist before capability resolution.
+func validateCapabilityGraph(deps map[string][]string) error {
+	roots := map[string]bool{"database": true, "backend": true}
+	reserved := map[string]bool{"database": true, "backend": true, "ui": true, "qualification": true, "deployment-plan": true}
+	keys := make([]string, 0, len(deps))
+	for id := range deps {
+		keys = append(keys, id)
+	}
+	sort.Strings(keys)
+	for _, id := range keys {
+		if reserved[id] || !slug.MatchString(id) {
+			return fmt.Errorf("invalid capability graph node: %s", id)
+		}
+	}
+	state := map[string]uint8{}
+	var visit func(string) error
+	visit = func(id string) error {
+		if roots[id] || state[id] == 2 {
+			return nil
+		}
+		if state[id] == 1 {
+			return fmt.Errorf("capability dependency cycle: %s", id)
+		}
+		required, ok := deps[id]
+		if !ok {
+			return fmt.Errorf("unknown capability dependency: %s", id)
+		}
+		state[id] = 1
+		seen := map[string]bool{}
+		for _, dep := range required {
+			if seen[dep] {
+				return fmt.Errorf("duplicate capability dependency: %s", dep)
+			}
+			seen[dep] = true
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		state[id] = 2
+		return nil
+	}
+	for _, id := range keys {
+		if err := visit(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func PlanManifest(r io.Reader) (Plan, error) {
 	m, err := decodeManifest(r)
 	if err != nil {
@@ -202,6 +271,9 @@ func PlanManifest(r io.Reader) (Plan, error) {
 	// Fixed, declarative dependency graph. No user-controlled commands,
 	// paths, template downloads, or execution are permitted in this phase.
 	deps := CapabilityDependencies()
+	if err := validateCapabilityGraph(deps); err != nil {
+		return Plan{}, err
+	}
 	requested := map[string]bool{}
 	for _, c := range m.Capabilities {
 		if _, ok := deps[c]; !ok {
