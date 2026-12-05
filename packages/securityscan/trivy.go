@@ -2,6 +2,7 @@ package securityscan
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"time"
@@ -42,17 +43,25 @@ func (s *TrivyScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResult, 
 		"--scanners", "vuln,secret,misconfig",
 		"--exit-code", "0",
 		"--format", "json",
-		req.WorkspacePath,
+		"", // replaced with absolute workspace by the runner
 	}
 
-	cmd := exec.CommandContext(ctx, s.binary, args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("trivy scan timed out: %w", ctx.Err())
+	output, exit, err := runLegacyScanner(ctx, s.binary, args, req.WorkspacePath)
+	if err != nil {
+		return nil, err
+	}
+	if exit != 0 {
+		return nil, fmt.Errorf("scanner execution failed with exit %d", exit)
 	}
 
 	duration := time.Since(start)
 
+	var envelope struct {
+		Results json.RawMessage `json:"Results"`
+	}
+	if json.Unmarshal(output, &envelope) != nil || !isJSONArray(envelope.Results) {
+		return nil, fmt.Errorf("trivy report missing results array")
+	}
 	findings, err := parseTrivyJSON(output)
 	if err != nil {
 		return nil, err
@@ -63,6 +72,5 @@ func (s *TrivyScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResult, 
 		Findings:    findings,
 		Summary:     buildSummary(findings, len(req.Files)),
 		Duration:    duration,
-		RawOutput:   string(output),
 	}, nil
 }
