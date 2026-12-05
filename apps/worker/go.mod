@@ -28,7 +28,7 @@ require (
 	github.com/ai-dev-control-plane/execution v0.0.0
 	github.com/ai-dev-control-plane/securityscan v0.0.0 // indirect
 	github.com/klauspost/compress v1.18.7 // indirect
-	github.com/lib/pq v1.12.3 // indirect
+	github.com/lib/pq v1.12.3
 	github.com/mfridman/interpolate v0.0.2 // indirect
 	github.com/nats-io/nkeys v0.4.16 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect

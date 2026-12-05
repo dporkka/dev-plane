@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/ai-dev-control-plane/execution"
 	"github.com/ai-dev-control-plane/execution/buildrecipe"
+	"github.com/lib/pq"
 	"github.com/pressly/goose/v3"
 )
 
@@ -121,6 +123,128 @@ func checkWorkerCheckpointLease(t *testing.T, db *sql.DB, runID string, migrated
 	if _, err := db.Exec("UPDATE fixture_issuer SET active=1"); err != nil {
 		t.Fatal(err)
 	}
+	if migrated {
+		keySum := sha256.Sum256(pub)
+		keyID := hex.EncodeToString(keySum[:])
+		leaseID := hex.EncodeToString(tokenHash[:])
+		recipeJSON, err := json.Marshal(recipe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		intentJSON, err := json.Marshal(intent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("INSERT INTO worker_checkpoint_issuers(run_id,key_sha256,provider,key_hex,max_artifact_bytes,valid_until) VALUES($1,$2,$3,$4,$5,clock_timestamp()+interval '1 minute')", runID, keyID, "fixture", hex.EncodeToString(pub), 1024); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("INSERT INTO worker_checkpoint_admissions(effect_id,run_id,lease_sha256,key_sha256,recipe_payload,intent_payload) VALUES($1,$2,$3,$4,$5,$6)", string(intent.ID), runID, leaseID, keyID, string(recipeJSON), string(intentJSON)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("INSERT INTO worker_checkpoint_objects(effect_id,reference,payload_hex) VALUES($1,$2,$3)", string(intent.ID), "artifact", hex.EncodeToString(data)); err != nil {
+			t.Fatal(err)
+		}
+		// The fixture initially inserted via a synthetic resolver; remove only
+		// that isolated test row to exercise a fresh concurrent registry commit.
+		if _, err = db.Exec("DELETE FROM worker_checkpoint_evidence WHERE effect_id=$1", string(intent.ID)); err != nil {
+			t.Fatal(err)
+		}
+		type result struct {
+			replay bool
+			err    error
+		}
+		results := make(chan result, 4)
+		for i := 0; i < 4; i++ {
+			go func() {
+				replay, err := m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, resolvePostgresWorkerCheckpoint)
+				results <- result{replay, err}
+			}()
+		}
+		winners := 0
+		for i := 0; i < 4; i++ {
+			r := <-results
+			if r.err != nil {
+				var pe *pq.Error
+				if !errors.As(r.err, &pe) || pe.Code != "40001" {
+					t.Fatal(r.err)
+				}
+			} else if !r.replay {
+				winners++
+			}
+		}
+		if winners != 1 {
+			t.Fatalf("registry commits: %d", winners)
+		}
+		// Hold the same locks the writer acquires. A competing policy mutation
+		// must time out rather than invalidate the trust snapshot mid-commit.
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		locked, err := resolvePostgresWorkerCheckpoint(ctx, tx, workerCheckpointScope{RunID: runID, LeaseSHA256: leaseID, EffectID: string(intent.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = buildrecipe.VerifyCheckpointFromCustody(ctx, locked.Recipe, receipt, locked.Intent, locked.Activation, locked.Policy, sig, locked.Custody); err != nil {
+			t.Fatal(err)
+		}
+		contender, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = contender.Rollback() }()
+		if _, err = contender.Exec("SET LOCAL lock_timeout='150ms'"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = contender.Exec("UPDATE worker_checkpoint_issuers SET revoked_at=clock_timestamp() WHERE run_id=$1 AND key_sha256=$2", runID, keyID)
+		var pe *pq.Error
+		if !errors.As(err, &pe) || pe.Code != "55P03" {
+			t.Fatalf("revocation did not contend on policy row: %v", err)
+		}
+		if err = contender.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if replay, err := m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, resolvePostgresWorkerCheckpoint); err != nil || !replay {
+			t.Fatal("registry replay", replay, err)
+		}
+		if _, err = db.Exec("UPDATE worker_checkpoint_objects SET payload_hex='00' WHERE effect_id=$1", string(intent.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, resolvePostgresWorkerCheckpoint); err == nil {
+			t.Fatal("tampered custody accepted")
+		}
+		if _, err = db.Exec("UPDATE worker_checkpoint_objects SET payload_hex=$1 WHERE effect_id=$2", hex.EncodeToString(data), string(intent.ID)); err != nil {
+			t.Fatal(err)
+		}
+		// A resolver delaying until after expiry must not publish/replay.
+		if _, err = db.Exec("UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '250 milliseconds' WHERE id=$1", runID); err != nil {
+			t.Fatal(err)
+		}
+		delayed := func(ctx context.Context, tx *sql.Tx, s workerCheckpointScope) (workerCheckpointTrust, error) {
+			trust, err := resolvePostgresWorkerCheckpoint(ctx, tx, s)
+			if err != nil {
+				return trust, err
+			}
+			time.Sleep(350 * time.Millisecond)
+			return trust, nil
+		}
+		if _, err = m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, delayed); err == nil {
+			t.Fatal("expired during verification accepted")
+		}
+		if _, err = db.Exec("UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '1 minute' WHERE id=$1", runID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("UPDATE worker_checkpoint_issuers SET revoked_at=clock_timestamp() WHERE run_id=$1 AND key_sha256=$2", runID, keyID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, resolvePostgresWorkerCheckpoint); err == nil {
+			t.Fatal("registry revocation ignored")
+		}
+	}
 	if _, err := db.Exec("UPDATE agent_runs SET execution_lease_expires_at=$1 WHERE id=$2", now.Add(-time.Second), runID); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +271,7 @@ func TestWorkerCheckpointLeasePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(4)
 	var name string
 	if err = db.QueryRow("SELECT current_database()").Scan(&name); err != nil || name != "worker_checkpoint_test" {
 		t.Fatal("wrong database", err)

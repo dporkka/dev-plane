@@ -12,6 +12,8 @@ import (
 
 	"github.com/ai-dev-control-plane/execution"
 	"github.com/ai-dev-control-plane/execution/buildrecipe"
+	"github.com/lib/pq"
+	"github.com/mattn/go-sqlite3"
 )
 
 const workerCheckpointMaxArtifact = 4 << 20
@@ -19,11 +21,12 @@ const workerCheckpointMaxReceipt = 64 << 10
 
 type workerCheckpointScope struct{ RunID, LeaseSHA256, EffectID string }
 type workerCheckpointTrust struct {
-	Recipe     buildrecipe.Recipe
-	Activation execution.Activation
-	Intent     execution.EffectIntent
-	Policy     buildrecipe.ReceiptIssuerPolicy
-	Custody    buildrecipe.CheckpointCustody
+	Recipe       buildrecipe.Recipe
+	Activation   execution.Activation
+	Intent       execution.EffectIntent
+	Policy       buildrecipe.ReceiptIssuerPolicy
+	Custody      buildrecipe.CheckpointCustody
+	checkCurrent func(context.Context) error
 }
 
 // The server-owned resolver must read the exact pre-admitted activation and
@@ -69,7 +72,11 @@ func (m *RunLeaseManager) recordWorkerCheckpoint(ctx context.Context, run, token
 	if err = tx.QueryRowContext(ctx, "SELECT execution_lease_expires_at FROM agent_runs WHERE id=$1", run).Scan(&expiry); err != nil {
 		return false, err
 	}
-	if !expiry.Valid || !expiry.Time.After(time.Now()) {
+	current, err := m.checkpointDatabaseNow(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if !expiry.Valid || !expiry.Time.After(current) {
 		return false, ErrRunLeaseUnavailable
 	}
 	tokenDigest := sha256.Sum256([]byte(token))
@@ -105,13 +112,41 @@ func (m *RunLeaseManager) recordWorkerCheckpoint(ctx context.Context, run, token
 			return false, err
 		}
 	}
-	// Check a fresh clock after bounded artifact verification, not the time
+	// Check the database clock after bounded artifact verification, not the time
 	// supplied by the caller before acquiring the row lock.
-	if !expiry.Time.After(time.Now()) {
+	if trust.checkCurrent != nil {
+		if err = trust.checkCurrent(ctx); err != nil {
+			return false, err
+		}
+	}
+	current, err = m.checkpointDatabaseNow(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if !expiry.Time.After(current) {
 		return false, ErrRunLeaseUnavailable
 	}
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
 	return replay, nil
+}
+
+// checkpointDatabaseNow avoids transaction-start timestamps in PostgreSQL.
+// Unknown drivers fail closed; SQLite is the local test/development lane.
+func (m *RunLeaseManager) checkpointDatabaseNow(ctx context.Context, tx *sql.Tx) (time.Time, error) {
+	switch m.db.Driver().(type) {
+	case *pq.Driver:
+		var now time.Time
+		err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now)
+		return now, err
+	case *sqlite3.SQLiteDriver:
+		var raw string
+		if err := tx.QueryRowContext(ctx, "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").Scan(&raw); err != nil {
+			return time.Time{}, err
+		}
+		return time.Parse(time.RFC3339Nano, raw)
+	default:
+		return time.Time{}, ErrRunLeaseUnavailable
+	}
 }
