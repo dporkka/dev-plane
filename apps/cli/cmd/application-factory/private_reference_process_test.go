@@ -69,7 +69,9 @@ func TestPrivateReferenceInheritedPipeStall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = pipe.Write([]byte("{")); err != nil {
-		t.Fatal(err)
+		cancel()
+		waitErr := cmd.Wait()
+		t.Fatalf("stall pipe write failed: %v; child wait: %v", err, waitErr)
 	}
 	err = cmd.Wait()
 	var exit *exec.ExitError
@@ -94,7 +96,9 @@ func TestPrivateReferenceActualMainOverflowOpenPipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = pipe.Write(bytes.Repeat([]byte("x"), maxManifestBytes+1)); err != nil {
-		t.Fatal(err)
+		cancel()
+		waitErr := cmd.Wait()
+		t.Fatalf("overflow pipe write failed: %v; child wait: %v; stderr: %q", err, waitErr, stderr.String())
 	}
 	err = cmd.Wait()
 	var exit *exec.ExitError
