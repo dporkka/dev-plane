@@ -368,3 +368,21 @@ This resolves selected source bytes only: it does not fetch dependencies,
 build the Go kernel, qualify an application, grant redistribution rights,
 enable generation or authorize production access. A repository with unknown
 license classification remains denied.
+
+
+### Exact source approval selection (internal qualification only)
+
+The agent runner's existing approval compare-and-swap now has an internal
+source-specific selector requiring an exact approval ID, run, operation,
+resource, revision and finite approval expiry. It never substitutes a sibling
+approval, even one with identical authority metadata. The ordinary capability
+lookup cannot consume private-source-read approvals. Existing consumption and
+late-expiry burn semantics remain unchanged.
+
+This primitive is not a source redemption endpoint or proof of a signed
+caller. The v1 signed source envelope does not bind an approval ID or run.
+Before operational use, a separately reviewed broker must authenticate the
+caller and tenant/run ownership, verify a signed approval/run/policy/grant
+binding, enforce issuer custody, revocation and the signed deadline through
+redemption and acquisition, and prevent fallback to unbrokered acquisition.
+No trust provisioning or new operational source authority is enabled here.

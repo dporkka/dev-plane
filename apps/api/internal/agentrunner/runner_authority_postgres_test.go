@@ -140,4 +140,48 @@ func TestApprovalConsumptionPostgresFixture(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+
+	// Exact source selection uses the same durable CAS, without falling
+	// back to another approval carrying identical authority metadata.
+	grant = execution.Grant{Operation: privateSourceReadOperation, Resource: "policy:fixture", Revision: "signed-grant:fixture"}
+	insertApprovedCapabilityGrant(t, fixture, "source", "run", grant)
+	if err := fixture.QueryRow("SELECT metadata FROM approvals WHERE id='source'").Scan(&metadata); err != nil {
+		t.Fatal(err)
+	}
+	insert("source-exact", time.Now().Add(time.Minute))
+	insert("source-sibling", time.Now().Add(time.Minute))
+	results = make(chan result, 2)
+	start = make(chan struct{})
+	for _, db := range []*sql.DB{first, second} {
+		wg.Add(1)
+		go func(db *sql.DB) {
+			defer wg.Done()
+			<-start
+			ok, err := (&Runner{db: db}).consumeExactApprovedAuthority(ctx, "run", "source-exact", grant)
+			results <- result{ok, err}
+		}(db)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	winners = 0
+	for r := range results {
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if r.ok {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("exact source winners: %d", winners)
+	}
+	if ok, err := (&Runner{db: open()}).consumeExactApprovedAuthority(ctx, "run", "source-exact", grant); err != nil || ok {
+		t.Fatalf("exact source replay: %v %v", ok, err)
+	}
+	var siblingUnconsumed bool
+	if err := observer.QueryRowContext(ctx, "SELECT NOT (metadata ? 'authority_consumed_at') FROM approvals WHERE id='source-sibling'").Scan(&siblingUnconsumed); err != nil || !siblingUnconsumed {
+		t.Fatalf("sibling consumed: %v %v", siblingUnconsumed, err)
+	}
+
 }
