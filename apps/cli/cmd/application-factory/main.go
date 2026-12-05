@@ -251,7 +251,20 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(result)
+		return writeEnvironmentLock(out, result)
+	}
+	if len(args) == 4 && args[0] == "verify-environment-lock" {
+		recipe, err := openReceipt(args[1])
+		if err != nil {
+			return err
+		}
+		defer func() { _ = recipe.Close() }()
+		candidate, err := openReceipt(args[3])
+		if err != nil {
+			return err
+		}
+		defer func() { _ = candidate.Close() }()
+		return verifyEnvironmentLock(in, recipe, candidate, args[2])
 	}
 
 	if len(args) == 2 && args[0] == "verify-private-reference" {
@@ -391,7 +404,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan | verify-environment-contents <recipe-file> <sha256> <source> <toolchain> <dependencies> <policy> | plan-build | lock-environment <recipe-file> <sha256> | plan-target <matrix-file> <sha256> <target> | registry | discover-private <sha256> | verify-private-reference <sha256> | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <sha256> <signed-grant-file> <private-parent>")
+		return fmt.Errorf("usage: application-factory plan | verify-environment-contents <recipe-file> <sha256> <source> <toolchain> <dependencies> <policy> | plan-build | lock-environment <recipe-file> <sha256> | verify-environment-lock <recipe-file> <sha256> <lock-file> | plan-target <matrix-file> <sha256> <target> | registry | discover-private <sha256> | verify-private-reference <sha256> | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <sha256> <signed-grant-file> <private-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {

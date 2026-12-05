@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 
@@ -61,4 +62,32 @@ func lockEnvironment(manifest, recipe io.Reader, pin string) (EnvironmentLock, e
 		return result, err
 	}
 	return EnvironmentLock{Version: 1, Mode: "advisory-only", Name: p.Name, PlanSHA256: receipt.PlanSHA256, ScaffoldTreeSHA256: receipt.TreeSHA256, RecipeSHA256: id, RecipeFileSHA256: pin, SourceSHA256: r.Source, ToolchainSHA256: r.Toolchain, DependenciesSHA256: r.Dependencies, PolicySHA256: r.Policy, Target: r.Target, Providers: receipt.Providers}, nil
+}
+
+// writeEnvironmentLock defines the exact advisory lock serialization used by
+// both generation and verification. It does not sign or authorize anything.
+func writeEnvironmentLock(out io.Writer, lock EnvironmentLock) error {
+	return json.NewEncoder(out).Encode(lock)
+}
+
+// verifyEnvironmentLock recomputes the lock from the caller's pinned recipe
+// and manifest. Exact byte comparison rejects extra, duplicate, or reordered
+// fields as well as drift. It proves consistency, not artifact custody.
+func verifyEnvironmentLock(manifest, recipe, candidate io.Reader, pin string) error {
+	expected, err := lockEnvironment(manifest, recipe, pin)
+	if err != nil {
+		return err
+	}
+	var canonical bytes.Buffer
+	if err := writeEnvironmentLock(&canonical, expected); err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(candidate, int64(canonical.Len())+1))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, canonical.Bytes()) {
+		return fmt.Errorf("environment lock differs from canonical manifest and pinned recipe")
+	}
+	return nil
 }
