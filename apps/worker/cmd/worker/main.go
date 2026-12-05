@@ -199,11 +199,14 @@ func runWorker() int {
 
 	// Set up subscriptions - one per stream to avoid consumer conflicts
 	shutdownCtx := &shutdownContext{logger: logger}
+	approvalClaims := newApprovalSettlement(ctx)
+	// Also settle on partially initialized startup errors, before DB close.
+	defer approvalClaims.stopAndWait()
 
 	// Preserve the existing durable tasks_star consumer, but route all four
 	// handled task subjects here. WorkQueuePolicy rejects overlapping filters.
 	subTasks, err := subscribeTaskEvents(eventBus, logger,
-		taskHandler.HandleTaskCreated, taskHandler.HandleTaskApproved,
+		taskHandler.HandleTaskCreated, approvalClaims.wrap(taskHandler.HandleTaskApprovedContext),
 		notificationHandler.HandleTaskCompleted, notificationHandler.HandleTaskFailed)
 	if err != nil {
 		logger.Error("failed to subscribe to tasks.*", "error", err)
@@ -339,6 +342,7 @@ func runWorker() int {
 	<-ctx.Done()
 
 	logger.Info("shutdown signal received")
+	approvalClaims.stopAndWait()
 	shutdownCtx.shutdown()
 	stopHealth()
 	if !eventBus.Conn().IsConnected() {

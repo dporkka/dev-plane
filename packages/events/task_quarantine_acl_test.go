@@ -16,7 +16,7 @@ func TestTaskQuarantineAccountIsolation(t *testing.T) {
 		t.Skip("requires isolated NATS account ACL fixture")
 	}
 	connect := func(user string) *nats.Conn {
-		c, err := nats.Connect(url, nats.UserInfo(user, "fixture-only"), nats.Timeout(time.Second))
+		c, err := nats.Connect(url, nats.UserInfo(user, "fixture-only"), nats.CustomInboxPrefix(principalReplyPrefix(user)), nats.Timeout(time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}
