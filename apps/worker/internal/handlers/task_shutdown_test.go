@@ -66,7 +66,7 @@ func TestApprovalCancellationReleasesClaim(t *testing.T) {
 		t.Fatalf("unexpected runs: %d %v", runs, err)
 	}
 	// Redelivery after shutdown may legitimately start the initial run.
-	h.WithRuntimeProvider(&fakeRuntimeProvider{}, "local")
+	h.WithRuntimeProvider(&fakeRuntimeProvider{baseSHA: "0123456789abcdef0123456789abcdef01234567"}, "local")
 	if err := h.HandleTaskApproved(&nats.Msg{Data: []byte(`{"task_id":"task-1","status":"approved"}`)}); err != nil {
 		t.Fatal(err)
 	}
