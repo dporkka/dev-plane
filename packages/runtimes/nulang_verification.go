@@ -30,10 +30,8 @@ type NulangVerificationProvider struct {
 	pollInterval time.Duration
 }
 
-// NewNulangVerificationProvider wraps an existing Nulang provider with the
-// verifier-specific tenant and durable-job semantics. The wrapper mutates the
-// provider's HTTP client transport once so all existing unary/file operations
-// also carry the same trusted tenant context.
+// NewNulangVerificationProvider copies the base provider before binding tenant
+// authority so separate verification sessions cannot change one another.
 func NewNulangVerificationProvider(base *NulangCloudProvider, tenant string) (*NulangVerificationProvider, error) {
 	if base == nil || base.RemoteProvider == nil {
 		return nil, errors.New("Nulang verification provider requires a base provider")
@@ -42,35 +40,24 @@ func NewNulangVerificationProvider(base *NulangCloudProvider, tenant string) (*N
 	if tenant == "" {
 		return nil, errors.New("Nulang verification provider requires an explicit tenant")
 	}
+	if base.tenant != "" {
+		return nil, errors.New("Nulang verification provider requires an unbound base provider")
+	}
 	if base.RemoteProvider.client == nil {
 		return nil, errors.New("Nulang verification provider requires an HTTP client")
 	}
 
-	clone := *base.RemoteProvider.client
-	transport := clone.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	clone.Transport = &nulangTenantTransport{base: transport, tenant: tenant}
-	base.RemoteProvider.client = &clone
+	bound := *base
+	remote := *base.RemoteProvider
+	bound.RemoteProvider = &remote
+	bound.tenant = tenant
+	bound.RemoteProvider.client = bound.wrapHTTPClient(base.RemoteProvider.client)
 
 	return &NulangVerificationProvider{
-		NulangCloudProvider: base,
-		tenant:               tenant,
-		pollInterval:         defaultNulangVerificationPollInterval,
+		NulangCloudProvider: &bound,
+		tenant:              tenant,
+		pollInterval:        defaultNulangVerificationPollInterval,
 	}, nil
-}
-
-type nulangTenantTransport struct {
-	base   http.RoundTripper
-	tenant string
-}
-
-func (t *nulangTenantTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Header = req.Header.Clone()
-	clone.Header.Set("X-NLC-Tenant", t.tenant)
-	return t.base.RoundTrip(clone)
 }
 
 type nulangExecJobState string
@@ -105,14 +92,14 @@ type nulangExecJob struct {
 }
 
 type nulangExecJobLogs struct {
-	JobID             string             `json:"job_id"`
-	State             nulangExecJobState `json:"state"`
-	StdoutBase64      string             `json:"stdout_base64"`
-	StderrBase64      string             `json:"stderr_base64"`
-	NextStdoutOffset  uint64             `json:"next_stdout_offset"`
-	NextStderrOffset  uint64             `json:"next_stderr_offset"`
-	Complete          bool               `json:"complete"`
-	Truncated         bool               `json:"truncated"`
+	JobID            string             `json:"job_id"`
+	State            nulangExecJobState `json:"state"`
+	StdoutBase64     string             `json:"stdout_base64"`
+	StderrBase64     string             `json:"stderr_base64"`
+	NextStdoutOffset uint64             `json:"next_stdout_offset"`
+	NextStderrOffset uint64             `json:"next_stderr_offset"`
+	Complete         bool               `json:"complete"`
+	Truncated        bool               `json:"truncated"`
 }
 
 type nulangCancelExecJobRequest struct {
