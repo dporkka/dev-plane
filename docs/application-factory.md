@@ -224,3 +224,15 @@ workspace path printed. Do not commit or distribute that private output.
 The resolver never executes or compiles acquired code. Private source
 acquisition is not provider qualification. Ferrakit generation and premium
 entitlement validation remain separate, unimplemented boundaries.
+
+### Public native design-token exports
+
+From `apps/cli`, run `go run ./cmd/application-factory native-tokens json`,
+`native-tokens typescript`, or `native-tokens license` to write the exact
+pinned public export to stdout. Preserve the MIT license alongside copied
+assets. Both native assets come from the same immutable upstream revision
+as the public web CSS. The existing provenance verification script verifies
+their Git blob identities and SHA-256 hashes against upstream.
+The exports are logical-point tokens for native clients, not a native
+application template or device qualification. They do not change provider
+pins, generation receipts, or authorization to generate/deploy native apps.
