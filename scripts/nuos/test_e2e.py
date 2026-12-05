@@ -36,7 +36,7 @@ chmod +x "$1"
             profdata = tools / "llvm-profdata"
             profdata.write_text("""#!/bin/sh
 set -eu
-for value in "$@"; do case "$value" in -output=*) printf 'merged' > "${value#-output=}";; esac; done
+for value in "$@"; do case "$value" in -output=*) printf 'merged' > "${value#-output=}";; *.profraw) test -s "$value";; esac; done
 """)
             clang.chmod(0o700)
             profdata.chmod(0o700)

@@ -28,7 +28,12 @@ sample thin >/dev/null
 echo THINLTO
 for i in 1 2 3 4 5 6 7; do sample thin; done
 clang -std=c11 -O2 -Wall -Wextra -Werror -fprofile-instr-generate "$src" -o train
-LLVM_PROFILE_FILE="$tmp/train.profraw" sample train >/dev/null
+(
+    LLVM_PROFILE_FILE="$tmp/train.profraw"
+    export LLVM_PROFILE_FILE
+    sample train >/dev/null
+)
+test -s "$tmp/train.profraw"
 llvm-profdata merge -output="$tmp/train.profdata" "$tmp/train.profraw"
 clang -std=c11 -O2 -Wall -Wextra -Werror -fprofile-instr-use="$tmp/train.profdata" "$src" -o pgo
 sha256sum pgo train.profdata
