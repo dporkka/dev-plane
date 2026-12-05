@@ -193,6 +193,9 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 && args[0] == "native-tokens" {
+		return writeNativeTokens(args[1], out)
+	}
 	if len(args) == 1 && args[0] == "capabilities" {
 		return json.NewEncoder(out).Encode(capabilityCatalog())
 	}
@@ -281,7 +284,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan | registry | capabilities | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <private-parent>")
+		return fmt.Errorf("usage: application-factory plan | registry | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <private-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {
