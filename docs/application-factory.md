@@ -18,7 +18,7 @@ The version-1 JSON manifest accepts:
 | backend | go, rust, typescript, nulang |
 | ui | syntyr, none |
 | database | postgres |
-| capabilities | Optional array: identity, organizations, authorization, billing, audit, files, notifications, reporting |
+| capabilities | Optional array: identity, organizations, authorization, billing, audit, files, notifications, reporting, api-client, data-grid, geospatial, offline-sync, media-capture, mobile-shell, desktop-shell, workflow, import-export, feedback; see identity capability contract for additional identity options |
 | deployment | local, nulang-cloud |
 
 Unknown, duplicate and null keys, duplicate capabilities, unsupported values, trailing JSON and inputs larger than 64 KiB fail closed. The output is deterministic even when the requested capability order changes.
@@ -26,6 +26,34 @@ Unknown, duplicate and null keys, duplicate capabilities, unsupported values, tr
 The output is a versioned JSON plan with a dependency-ordered list of steps and explicit prerequisite IDs. For example, billing automatically includes identity, organizations and authorization. Qualification requires every construction step; deployment planning depends on qualification.
 
 Provider labels express desired integrations, not verified adapter availability. No provider is invoked. The plan does not certify generated code, pin template revisions, or authorize a deployment. It accepts no shell commands, secrets, template URLs or output paths, and only writes JSON to stdout on a valid manifest.
+
+## Cross-platform capability planning
+
+The generic capability catalog now describes optional web, mobile and desktop
+construction steps. Shells depend on identity and an API client; offline sync
+depends on authorization, the API client and audit. Media capture depends on
+authorized files and an API client. These dependencies represent planning
+prerequisites, not runtime implementations or authorization grants.
+
+All ten additional capabilities are **plan-only**. They do not select a
+specific private donor, fetch code, enable device permissions, or create an
+application. Generation with any of these steps remains unavailable and must
+fail before writing a workspace. Existing manifests without the new steps
+retain their existing plan and provider pins.
+
+Provider extraction requires a separately authorized, immutable source pin,
+license and redistribution review, isolated qualification, and a private
+catalog for entitled code. Never add private repository identities, source
+pins or proprietary material to the public catalog. Offline synchronization
+must additionally prove per-account isolation, durable replay, idempotency,
+conflict handling and revocation before being promoted. Mobile and desktop
+shells require actual target-platform build and runtime acceptance.
+
+## Identity capability planning
+
+See [identity capability contract](application-factory-identity.md) for the optional
+identity deployment modes and identity feature prerequisites. All identity
+extensions remain plan-only and preserve existing identity plans.
 
 ## Next integration boundary
 
@@ -196,3 +224,15 @@ workspace path printed. Do not commit or distribute that private output.
 The resolver never executes or compiles acquired code. Private source
 acquisition is not provider qualification. Ferrakit generation and premium
 entitlement validation remain separate, unimplemented boundaries.
+
+### Public native design-token exports
+
+From `apps/cli`, run `go run ./cmd/application-factory native-tokens json`,
+`native-tokens typescript`, or `native-tokens license` to write the exact
+pinned public export to stdout. Preserve the MIT license alongside copied
+assets. Both native assets come from the same immutable upstream revision
+as the public web CSS. The existing provenance verification script verifies
+their Git blob identities and SHA-256 hashes against upstream.
+The exports are logical-point tokens for native clients, not a native
+application template or device qualification. They do not change provider
+pins, generation receipts, or authorization to generate/deploy native apps.
