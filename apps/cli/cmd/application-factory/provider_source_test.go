@@ -157,7 +157,7 @@ func TestPrivateSourcePolicyFileRejectsUnknownDuplicateAndPremium(t *testing.T) 
 		if err = os.WriteFile(f, bad, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = sourcePolicyFile(f); err == nil {
+		if _, err = sourcePolicyFile(f, digest(bad)); err == nil {
 			t.Fatal("unsafe local policy accepted")
 		}
 	}
@@ -179,5 +179,74 @@ func TestPrivateSourcePlatformContract(t *testing.T) {
 	}
 	if _, err := privateSourceParent(t.TempDir()); err == nil {
 		t.Fatal("unsupported platform accepted")
+	}
+}
+
+func TestPrivateSourceCLIRequiresIndependentContentPin(t *testing.T) {
+	p, _, _ := fixturePolicy()
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := privateParent(t)
+	f := filepath.Join(t.TempDir(), "policy.json")
+	// A mismatched digest must fail before any GitHub request. Invalid JSON
+	// also lets us exercise legacy argument rejection without network access.
+	if err = os.WriteFile(f, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = run([]string{"resolve-private-source", f, parent}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "usage:") || out.Len() != 0 {
+		t.Fatalf("legacy unpinned invocation not rejected at dispatch: %v", err)
+	}
+	if err = os.WriteFile(f, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = run([]string{"resolve-private-source", f, strings.Repeat("0", 64), "unused-grant", parent}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "source policy digest mismatch") || out.Len() != 0 {
+		t.Fatalf("wrong pin did not fail at the policy boundary: %v", err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("acquisition output created on policy rejection", err)
+	}
+}
+
+func TestPrivateSourcePinnedFileReceipt(t *testing.T) {
+	p, api, _ := fixturePolicy()
+	raw, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(f, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pin := digest(raw)
+	got, err := sourcePolicyFile(f, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := resolvePrivateSource(context.Background(), got, api, privateParent(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := os.ReadFile(filepath.Join(dir, "source-receipt.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Status       string `json:"status"`
+		PolicySHA256 string `json:"policy_sha256"`
+	}
+	if err := json.Unmarshal(receipt, &r); err != nil || r.Status != "source-resolved-unqualified" || r.PolicySHA256 != pin {
+		t.Fatalf("receipt did not bind reviewed raw bytes: %v", err)
+	}
+	if err := os.WriteFile(f, append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sourcePolicyFile(f, pin); err == nil {
+		t.Fatal("exact-byte mutation admitted")
 	}
 }

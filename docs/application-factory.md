@@ -244,12 +244,31 @@ service.
 
 ```sh
 cd apps/cli
-go run ./cmd/application-factory resolve-private-source /path/to/private-policy.json /path/to/private-parent
+go run ./cmd/application-factory resolve-private-source /path/to/private-policy.json <approved-policy-sha256> /path/to/signed-grant.json /path/to/private-parent
 ```
 
 The operator supplies a trusted local policy outside the application manifest.
+The exact policy bytes must match a SHA-256 pin obtained through an
+independently reviewed operator channel, not recomputed from an untrusted
+request. The old unpinned invocation is rejected. The private acquisition
+receipt includes this exact-byte digest. A signed grant is now mandatory in addition to the policy digest.
+On Linux the sole trusted Ed25519 public key is lowercase hex (32 raw bytes)
+in root-owned /etc/dev-plane/source-authority.pub, with non-writable
+root-controlled ancestors; there are no CLI or environment key overrides.
+No key is installed by the factory. Sign the canonical grant JSON prefixed
+with the UTF-8 domain dev-plane/private-source-grant/v1 followed by a NUL.
+The envelope has grant and signature fields, with a lowercase hex signature;
+the grant fields, in order, are version (1), purpose (private-source-read),
+policy_sha256, issued_at and expires_at (RFC3339 timestamps). No future
+issuance, expired grant or lifetime over fifteen minutes is accepted.
+The exact policy digest is signed; receipt binds authority and grant digests
+and expiration. The signed expiry caps the acquisition context and is
+checked before publication. This is an operator-controlled local boundary;
+agents with root, signing-key or unrestricted repository/filesystem access
+are outside this protection. Grants may be replayed during validity;
+central revocation and single-use grants are not implemented.
 It is a **local source-read authorization**, not a Syntyr Pro entitlement,
-a signed central policy, or a production admission token. Keep the policy
+a central revocation service, or a production admission token. Keep the policy
 outside public repositories. Use canonical JSON in this field order:
 
 ```json

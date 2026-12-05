@@ -40,7 +40,7 @@ func goDependencyPackages(info *debug.BuildInfo) ([]OSVSBOMPackage, error) {
 		sum, has := strings.CutPrefix(d.Sum, "h1:")
 		digest, e := base64.StdEncoding.Strict().DecodeString(sum)
 		if !ok || !validOSVSBOMPackage(p) || !has || e != nil || len(digest) != 32 {
-			return nil, errors.New("go dependency identity or module checksum missing")
+			return nil, errors.New("missing Go dependency identity or module checksum")
 		}
 		seen[d.Path] = true
 		result = append(result, p)
@@ -57,14 +57,14 @@ func BuildGoDependencySBOM(raw []byte, expectedSHA256 string) (*GoDependencySBOM
 		return nil, errors.New("invalid Go artifact bounds or pin")
 	}
 	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != expectedSHA256 {
-		return nil, errors.New("go artifact digest mismatch")
+		return nil, errors.New("mismatched Go artifact digest")
 	}
 	if err := validateStaticScanner(raw); err != nil {
 		return nil, err
 	}
 	info, err := buildinfo.Read(bytes.NewReader(raw))
 	if err != nil {
-		return nil, errors.New("go artifact build information unavailable")
+		return nil, errors.New("unavailable Go artifact build information")
 	}
 	packages, err := goDependencyPackages(info)
 	if err != nil {

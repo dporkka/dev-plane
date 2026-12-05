@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +56,8 @@ func TestTaskOutboxAtomicAndProjectBound(t *testing.T) {
 		}
 		b, _ := json.Marshal(payload)
 		captures <- string(b)
-		w.WriteHeader(200)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": fmt.Sprintf("00-inbox/ext_%x.md", sha256.Sum256([]byte(payload["external_id"].(string))))})
 	}))
 	defer srv.Close()
 	client := agentvaultclient.NewScopedClient(srv.URL, "fixture-token", project, "factory")

@@ -57,7 +57,8 @@ func TestOutboxRollbackAndDurableReplay(t *testing.T) {
 			w.WriteHeader(503)
 			return
 		}
-		w.WriteHeader(200)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": keyedCapturePath(payload["external_id"].(string))})
 	}))
 	defer server.Close()
 	client := NewScopedClient(server.URL, "fixture-token", projectA, "factory")
@@ -234,7 +235,8 @@ func TestOutboxCrashAfterRemoteAcceptance(t *testing.T) {
 		requests++
 		accepted[key]++
 		mu.Unlock()
-		w.WriteHeader(200)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": keyedCapturePath(payload["external_id"].(string))})
 	}))
 	defer server.Close()
 	client := NewScopedClient(server.URL, "fixture-token", projectA, "factory")
