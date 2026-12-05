@@ -18,10 +18,10 @@ import (
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
-	"github.com/pressly/goose/v3"
 
 	"github.com/ai-dev-control-plane/api/internal/config"
 	"github.com/ai-dev-control-plane/api/internal/server"
+	dbpkg "github.com/ai-dev-control-plane/db"
 )
 
 func main() {
@@ -246,11 +246,8 @@ func runMigrations(db *sql.DB, databaseURL string) error {
 		}
 	}
 
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		return fmt.Errorf("failed to set goose dialect: %w", err)
-	}
-
-	if err := goose.Up(db, migrationsDir); err != nil {
+	database := &dbpkg.DB{DB: db, Driver: gooseDialect}
+	if err := database.RunMigrations(migrationsDir); err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
 	}
 

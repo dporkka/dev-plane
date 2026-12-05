@@ -17,8 +17,8 @@ func main() {
 	snapshot := flag.String("snapshot", "", "explicit sibling template dataset@snapshot")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	facts, err := freebsd.Probe(ctx, *workspace, *snapshot)
+	cancel()
 	if err == nil {
 		err = facts.Validate()
 	}

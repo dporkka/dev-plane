@@ -21,5 +21,6 @@ replace (
 	github.com/ai-dev-control-plane/verifier => ../../packages/verifier
 )
 
-replace github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan
 replace github.com/ai-dev-control-plane/execution => ../../packages/execution
+
+replace github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan

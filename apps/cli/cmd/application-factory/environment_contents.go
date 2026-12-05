@@ -17,7 +17,7 @@ func writeEnvironmentContents(manifest io.Reader, out io.Writer, args []string) 
 	if err != nil {
 		return err
 	}
-	defer recipe.Close()
+	defer func() { _ = recipe.Close() }()
 	lock, err := lockEnvironment(manifest, recipe, args[1])
 	if err != nil {
 		return err
