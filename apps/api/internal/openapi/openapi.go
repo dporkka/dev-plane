@@ -1499,6 +1499,26 @@ func buildPaths() map[string]PathItem {
 		},
 	}
 
+	paths["/api/v1/tasks/{id}/agentvault/recover"] = PathItem{
+		Post: &Operation{
+			Tags: []string{"Tasks"}, Summary: "Recover AgentVault dead letter",
+			Description: "Requires a current administrator, task ownership and explicit recovery capability allowance. Requeues the original receipt and atomically records an audit event.",
+			OperationID: "recoverAgentVaultReceipt",
+			Security:    []SecurityRequirement{{"bearerAuth": {}}},
+			Parameters:  []Parameter{{Name: "id", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}}},
+			Responses: map[string]Response{
+				"202": {Description: "Receipt requeued", Content: map[string]MediaType{"application/json": {Schema: &Schema{Type: "object", Properties: map[string]*Schema{"status": {Type: "string", Example: "pending"}}, Required: []string{"status"}}}}},
+				"400": {Description: "Invalid task identity"},
+				"401": {Description: "Authentication required"},
+				"403": {Description: "Administrator or policy denied"},
+				"404": {Description: "Recoverable receipt not found"},
+				"423": {Description: "Explicit recovery policy allowance required"},
+				"500": {Description: "Recovery failed"},
+				"503": {Description: "Outbox unavailable"},
+			},
+		},
+	}
+
 	// Agent Runs
 	paths["/api/v1/tasks/{taskID}/runs"] = PathItem{
 		Get: &Operation{

@@ -13,7 +13,7 @@ var ErrRecoveryNotAdmitted = errors.New("agentvault recovery not admitted")
 // RecoverDeadLetter requeues one dead receipt at its original destination.
 // The caller must supply an authenticated actor identity (not request-body
 // identity). The database rechecks current ownership and role and commits the
-// audit event and requeue together. No public route is registered by this API.
+// audit event and requeue together. HTTP callers must enforce the recovery capability before invoking it.
 func (o *Outbox) RecoverDeadLetter(ctx context.Context, taskID, actorID, orgID string, now time.Time) error {
 	if o == nil || !canonicalID.MatchString(taskID) || !canonicalID.MatchString(actorID) || !canonicalID.MatchString(orgID) {
 		return ErrRecoveryNotAdmitted

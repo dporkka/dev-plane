@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Config holds all application configuration settings.
@@ -26,6 +28,8 @@ type Config struct {
 	AgentVaultToken            string
 	AgentVaultProject          string
 	AgentVaultAllowedProjectID string
+	AgentVaultReceiptMode      string
+	AgentVaultRecoveryOrgID    string
 	SecretKeys                 string
 }
 
@@ -37,6 +41,22 @@ func Load() (*Config, error) {
 		return nil, errors.New("JWT_SECRET must be at least 32 characters")
 	}
 
+	receiptMode := EnvOrDefault("AGENTVAULT_RECEIPT_MODE", "path-v1")
+	if receiptMode != "path-v1" && receiptMode != "sha256-v1" {
+		return nil, errors.New("invalid AGENTVAULT_RECEIPT_MODE")
+	}
+	recoveryOrg := strings.TrimSpace(os.Getenv("AGENTVAULT_RECOVERY_ORG_ID"))
+	if recoveryOrg != "" {
+		for _, id := range []string{recoveryOrg, EnvOrDefault("AGENTVAULT_ALLOWED_PROJECT_ID", "")} {
+			parsed, err := uuid.Parse(id)
+			if err != nil || parsed.String() != id || parsed == uuid.Nil {
+				return nil, errors.New("AgentVault recovery requires canonical organization and project UUIDs")
+			}
+		}
+		if receiptMode != "sha256-v1" || EnvOrDefault("AGENTVAULT_URL", "") == "" || EnvOrDefault("AGENTVAULT_TOKEN", "") == "" {
+			return nil, errors.New("AgentVault recovery requires a configured integrity receiver")
+		}
+	}
 	return &Config{
 		Port:                       EnvOrDefault("PORT", "8080"),
 		DatabaseURL:                EnvOrDefault("DATABASE_URL", "file:./data/dev.db?_journal_mode=WAL"),
@@ -55,6 +75,8 @@ func Load() (*Config, error) {
 		AgentVaultToken:            EnvOrDefault("AGENTVAULT_TOKEN", ""),
 		AgentVaultProject:          EnvOrDefault("AGENTVAULT_PROJECT", "dev-plane"),
 		AgentVaultAllowedProjectID: EnvOrDefault("AGENTVAULT_ALLOWED_PROJECT_ID", ""),
+		AgentVaultReceiptMode:      receiptMode,
+		AgentVaultRecoveryOrgID:    recoveryOrg,
 		SecretKeys:                 EnvOrDefault("SECRET_ENCRYPTION_KEYS", ""),
 	}, nil
 }

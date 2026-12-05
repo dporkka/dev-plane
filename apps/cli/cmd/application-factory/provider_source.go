@@ -28,19 +28,20 @@ type sourcePin struct {
 	SHA256 string `json:"sha256"`
 }
 type sourcePolicy struct {
-	Version       int         `json:"version"`
-	Provider      string      `json:"provider"`
-	Repository    string      `json:"repository"`
-	RepositoryID  int64       `json:"repository_id"`
-	Principal     string      `json:"principal"`
-	PrincipalID   int64       `json:"principal_id"`
-	Commit        string      `json:"commit"`
-	Tree          string      `json:"tree"`
-	License       string      `json:"license"`
-	Entitlement   string      `json:"entitlement"`
-	Files         []sourcePin `json:"files"`
-	policySHA256  string
-	authorization *sourceAuthorization
+	Version        int         `json:"version"`
+	Provider       string      `json:"provider"`
+	Repository     string      `json:"repository"`
+	RepositoryID   int64       `json:"repository_id"`
+	Principal      string      `json:"principal"`
+	PrincipalID    int64       `json:"principal_id"`
+	Commit         string      `json:"commit"`
+	Tree           string      `json:"tree"`
+	License        string      `json:"license"`
+	Entitlement    string      `json:"entitlement"`
+	Files          []sourcePin `json:"files"`
+	policySHA256   string
+	authorization  *sourceAuthorization
+	authorityCheck func() error
 }
 type sourceAPI interface {
 	get(context.Context, string, any) error
@@ -202,7 +203,15 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 		if p.authorization != nil && !time.Now().Before(p.authorization.ExpiresAt) {
 			return context.DeadlineExceeded
 		}
-		return nil
+		if p.authorityCheck != nil {
+			if err := p.authorityCheck(); err != nil {
+				return err
+			}
+		}
+		if p.authorization != nil && !time.Now().Before(p.authorization.ExpiresAt) {
+			return context.DeadlineExceeded
+		}
+		return ctx.Err()
 	}
 	request := func(endpoint string, out any) error {
 		if err := checkAuthority(); err != nil {

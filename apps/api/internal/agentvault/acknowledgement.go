@@ -21,7 +21,7 @@ func keyedCapturePath(externalID string) string {
 // validateAcknowledgement requires a bounded, unambiguous acknowledgement
 // of this event's canonical path. It does not establish content integrity
 // against a malicious receiver; the endpoint remains a trusted boundary.
-func validateAcknowledgement(resp *http.Response, externalID string) error {
+func validateAcknowledgement(resp *http.Response, externalID, expectedDigest string) error {
 	invalid := errors.New("agentvault invalid capture acknowledgement")
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" || resp.StatusCode != http.StatusOK || externalID == "" {
@@ -37,7 +37,7 @@ func validateAcknowledgement(resp *http.Response, externalID string) error {
 		return invalid
 	}
 	seen := map[string]bool{}
-	var path string
+	var path, digest string
 	for dec.More() {
 		k, err := dec.Token()
 		if err != nil {
@@ -58,6 +58,11 @@ func validateAcknowledgement(resp *http.Response, externalID string) error {
 			if !ok {
 				return invalid
 			}
+		case "payload_sha256":
+			digest, ok = value.(string)
+			if !ok || expectedDigest == "" {
+				return invalid
+			}
 		case "idempotent":
 			if _, ok = value.(bool); !ok {
 				return invalid
@@ -67,7 +72,7 @@ func validateAcknowledgement(resp *http.Response, externalID string) error {
 		}
 	}
 	token, err = dec.Token()
-	if err != nil || token != json.Delim('}') || path != keyedCapturePath(externalID) {
+	if err != nil || token != json.Delim('}') || path != keyedCapturePath(externalID) || digest != expectedDigest {
 		return invalid
 	}
 	if _, err = dec.Token(); !errors.Is(err, io.EOF) {

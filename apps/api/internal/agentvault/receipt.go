@@ -45,6 +45,16 @@ func NewScopedClient(baseURL, authToken, allowedProjectID, vaultProject string) 
 	return c
 }
 
+// NewIntegrityScopedClient requires the sha256-v1 capture receipt protocol.
+// The caller must qualify the receiver before enabling it; there is no downgrade.
+func NewIntegrityScopedClient(baseURL, authToken, allowedProjectID, vaultProject string) *Client {
+	c := NewScopedClient(baseURL, authToken, allowedProjectID, vaultProject)
+	if c != nil {
+		c.requireIntegrity = true
+	}
+	return c
+}
+
 func (c *Client) validateTaskCreated(r TaskCreatedReceipt) error {
 	if c == nil || c.allowedProjectID == "" || r.ProjectID != c.allowedProjectID {
 		return fmt.Errorf("agentvault task receipt project not admitted")

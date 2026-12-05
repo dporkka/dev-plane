@@ -34,7 +34,7 @@ func TestRealReceiverPostgresReplay(t *testing.T) {
 	if err = db.QueryRow("SELECT current_database()").Scan(&name); err != nil || name != "agentvault_fixture" {
 		t.Fatalf("not fixture DB: %v", err)
 	}
-	migration, err := os.ReadFile("../../../../packages/db/migrations/027_agentvault_outbox.sql")
+	migration, err := os.ReadFile("../../../../packages/db/migrations/030_agentvault_outbox.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,9 @@ func TestRealReceiverPostgresReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := NewScopedClient(endpoint, token, projectA, "factory")
+	if os.Getenv("AGENTVAULT_TEST_RECEIPT_MODE") == "sha256-v1" {
+		client = NewIntegrityScopedClient(endpoint, token, projectA, "factory")
+	}
 	if client == nil {
 		t.Fatal("invalid fixture endpoint")
 	}

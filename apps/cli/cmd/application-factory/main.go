@@ -119,11 +119,18 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		policy.authorization = &authorization
+		policy.authorityCheck = func() error { return checkSourceRevocation(authorization) }
 		dir, err := resolvePrivateSource(context.Background(), policy, githubSourceAPI{}, args[4])
 		if err != nil {
 			return err
 		}
-		if _, err = fmt.Fprintln(out, dir); err != nil {
+		if err = policy.authorityCheck(); err == nil && !time.Now().Before(authorization.ExpiresAt) {
+			err = context.DeadlineExceeded
+		}
+		if err == nil {
+			_, err = fmt.Fprintln(out, dir)
+		}
+		if err != nil {
 			if cleanupErr := os.RemoveAll(dir); cleanupErr != nil {
 				return errors.Join(err, cleanupErr)
 			}
