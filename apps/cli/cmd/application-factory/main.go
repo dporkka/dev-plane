@@ -120,6 +120,16 @@ func capabilityDependencies() map[string][]string {
 		"files":         {"authorization"},
 		"notifications": {"identity"},
 		"reporting":     {"authorization"},
+		"api-client":    {"backend"},
+		"data-grid":     {"authorization", "api-client"},
+		"geospatial":    {"authorization"},
+		"offline-sync":  {"authorization", "api-client", "audit"},
+		"media-capture": {"files", "api-client"},
+		"mobile-shell":  {"identity", "api-client"},
+		"desktop-shell": {"identity", "api-client"},
+		"workflow":      {"authorization", "audit"},
+		"import-export": {"files", "audit"},
+		"feedback":      {"files", "identity"},
 	}
 }
 
