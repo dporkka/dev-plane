@@ -45,8 +45,17 @@ producer or prove acceptance criteria were executed. These records are separate
 from runnable tasks; there is deliberately no approval-to-dispatch transition.
 A transient serialization error is safe to retry with the same bytes.
 
-Migration 027 is provisional for this candidate lineage; reconcile other open
-migration branches before protected release.
+Migration 027 collides with a historical AgentVault outbox migration (the
+historical outbox SQL is byte-identical to current 030). The shared migration
+runner and API startup now deny an already-versioned database at 027 or
+later if the expected factory draft and task columns are unavailable.
+This is a schema compatibility stop gate, not proof of the original SQL
+or an automatic reconciliation. Do not relabel Goose history, downgrade,
+drop outbox rows, or run an upgrade against a live ambiguous database.
+An independently approved, backup/restore-qualified reconciliation with
+exact historical SQL and migration-ledger custody is still required for
+the legacy lineage. Canonical 027 upgrades may proceed in disposable
+qualification only; protected release remains separately gated.
 
 ## Review approval and terminal revocation
 

@@ -18,10 +18,10 @@ import (
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
-	"github.com/pressly/goose/v3"
 
 	"github.com/ai-dev-control-plane/api/internal/config"
 	"github.com/ai-dev-control-plane/api/internal/server"
+	controlDB "github.com/ai-dev-control-plane/db"
 )
 
 func main() {
@@ -216,15 +216,9 @@ func ensureSQLiteParentDir(databaseURL string) error {
 func runMigrations(db *sql.DB, databaseURL string) error {
 	driverName, _ := parseDatabaseURL(databaseURL)
 
-	// Convert driver name to goose dialect
-	var gooseDialect string
-	switch driverName {
-	case "sqlite3":
-		gooseDialect = "sqlite3"
-	case "postgres":
-		gooseDialect = "postgres"
-	default:
-		gooseDialect = "sqlite3"
+	driver := "sqlite"
+	if driverName == "postgres" {
+		driver = "postgres"
 	}
 
 	// Migration files are in packages/db/migrations relative to repo root
@@ -246,11 +240,7 @@ func runMigrations(db *sql.DB, databaseURL string) error {
 		}
 	}
 
-	if err := goose.SetDialect(gooseDialect); err != nil {
-		return fmt.Errorf("failed to set goose dialect: %w", err)
-	}
-
-	if err := goose.Up(db, migrationsDir); err != nil {
+	if err := (&controlDB.DB{DB: db, Driver: driver}).RunMigrations(migrationsDir); err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
 	}
 
