@@ -17,7 +17,7 @@ type leaseQuery interface {
 
 // withLockedLeaseClock samples the database clock only after obtaining the
 // existing run-row lock. No new lease or epoch authority is introduced.
-func (m *RunLeaseManager) withLockedLeaseClock(ctx context.Context, runID string, ttl time.Duration, apply func(context.Context, *sql.Tx, time.Time) error) error {
+func (m *RunLeaseManager) withLockedLeaseClock(ctx context.Context, runID string, apply func(context.Context, *sql.Tx, time.Time) error) error {
 	if m == nil || m.db == nil || runID == "" {
 		return ErrRunLeaseUnavailable
 	}
@@ -60,11 +60,17 @@ func (m *RunLeaseManager) withLockedLeaseClock(ctx context.Context, runID string
 	if err = apply(ctx, tx, now); err != nil {
 		return err
 	}
+	// Read back the actual stored timestamp: PostgreSQL TIMESTAMPTZ may
+	// round the Go nanosecond deadline to its own precision.
+	var storedExpiry sql.NullTime
+	if err = tx.QueryRowContext(ctx, "SELECT execution_lease_expires_at FROM agent_runs WHERE id=$1", runID).Scan(&storedExpiry); err != nil {
+		return err
+	}
 	current, err := m.checkpointDatabaseNow(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if !now.Add(ttl).After(current) {
+	if !storedExpiry.Valid || !storedExpiry.Time.After(current) {
 		return ErrRunLeaseUnavailable
 	}
 	return tx.Commit()
@@ -74,7 +80,7 @@ func (m *RunLeaseManager) Acquire(ctx context.Context, runID, token string, ttl 
 	if token == "" || ttl <= 0 {
 		return ErrRunLeaseUnavailable
 	}
-	return m.withLockedLeaseClock(ctx, runID, ttl, func(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	return m.withLockedLeaseClock(ctx, runID, func(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return m.acquireAt(ctx, tx, runID, token, now, ttl)
 	})
 }
@@ -83,7 +89,7 @@ func (m *RunLeaseManager) Renew(ctx context.Context, runID, token string, ttl ti
 	if token == "" || ttl <= 0 {
 		return ErrRunLeaseUnavailable
 	}
-	return m.withLockedLeaseClock(ctx, runID, ttl, func(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	return m.withLockedLeaseClock(ctx, runID, func(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		return m.renewAt(ctx, tx, runID, token, now, ttl)
 	})
 }

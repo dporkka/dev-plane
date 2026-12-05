@@ -187,7 +187,10 @@ func (m *RunLeaseManager) Execute(ctx context.Context, runID string, execute fun
 	}
 	token := uuid.NewString()
 	if err := m.Acquire(ctx, runID, token, m.ttl); err != nil {
-		return err
+		// An unsuccessful or ambiguous acquisition is not proof of ownership.
+		// Preserve the underlying error, but prevent the subscriber from
+		// releasing an admission that may belong to another worker.
+		return errors.Join(ErrRunLeaseUnavailable, err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
