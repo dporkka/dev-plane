@@ -29,14 +29,17 @@ type SecurityScanInputs struct {
 
 type SecurityScanManifest struct {
 	Version      int                `json:"version"`
+	LeaseID      string             `json:"lease_id,omitempty"`
 	Inputs       SecurityScanInputs `json:"inputs"`
 	ReportSHA256 string             `json:"report_sha256"`
 }
 
 type SecurityScanPolicy struct {
-	CI     RemoteCIPolicy
-	Inputs SecurityScanInputs
-	MaxAge time.Duration
+	CI       RemoteCIPolicy
+	Inputs   SecurityScanInputs
+	MaxAge   time.Duration
+	LeaseID  string
+	WorkerID string
 }
 
 // VerifySecurityScanEvidence extends the existing exact-attempt Ed25519 CI
@@ -75,6 +78,14 @@ func VerifySecurityScanEvidence(receipt RemoteCIReceipt, manifestBytes, report [
 	var manifest SecurityScanManifest
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil || manifest.Version != 1 || manifest.Inputs != p {
 		return errors.New("security scan manifest does not match trusted inputs")
+	}
+	if policy.LeaseID != "" || policy.WorkerID != "" || manifest.LeaseID != "" {
+		if receipt.Purpose != SecurityScanReceiptPurpose || policy.CI.Purpose != SecurityScanReceiptPurpose {
+			return errors.New("lease-bound scan requires scan-purpose receipt")
+		}
+		if !validateCIName(policy.LeaseID) || !utf8.ValidString(policy.LeaseID) || !validateCIName(policy.WorkerID) || !utf8.ValidString(policy.WorkerID) || manifest.LeaseID != policy.LeaseID || receipt.Record.WorkerID != policy.WorkerID {
+			return errors.New("security scan lease or worker mismatch")
+		}
 	}
 	// Require canonical encoding to exclude duplicate fields, unknown fields,
 	// alternate representations and conflicting interpretations by consumers.

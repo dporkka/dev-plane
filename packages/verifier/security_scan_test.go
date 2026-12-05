@@ -1,0 +1,103 @@
+package verifier
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ai-dev-control-plane/repoprotocol"
+)
+
+type scanObservationStub struct {
+	observation SecurityScanObservation
+	calls       int
+}
+
+func (s *scanObservationStub) FetchSecurityScan(_ context.Context, _ RemoteCIQuery) (SecurityScanObservation, error) {
+	s.calls++
+	return s.observation, nil
+}
+
+func TestSecurityAttestorBindsMeasuredHostAndCurrentLease(t *testing.T) {
+	for _, tc := range []string{"valid", "wrong lease", "wrong worker", "changed snapshot", "changed policy", "wrong artifact", "expired lease", "signing after expiry", "stale receipt", "failed verdict", "wrong attempt", "canceled"} {
+		t.Run(tc, func(t *testing.T) {
+			a, q, ci := remoteCISetup(t)
+			a.Policy.Purpose = repoprotocol.SecurityScanReceiptPurpose
+			d := strings.Repeat("a", 64)
+			inputs := repoprotocol.SecurityScanInputs{TenantID: "tenant-a", Repository: ci.record.Repository, HeadSHA: q.HeadSHA, TreeSHA: strings.Repeat("b", 40), Scanner: "gitleaks", ExecutableSHA256: d, DatabaseSHA256: d, PolicySHA256: d, ConfigSHA256: d, InputSHA256: d}
+			report := []byte("synthetic normalized clean report")
+			hash := sha256.Sum256(report)
+			manifest := repoprotocol.SecurityScanManifest{Version: 1, LeaseID: "lease-7", Inputs: inputs, ReportSHA256: hex.EncodeToString(hash[:])}
+			raw, e := json.Marshal(manifest)
+			if e != nil {
+				t.Fatal(e)
+			}
+			mh := sha256.Sum256(raw)
+			ci.record.Artifacts = []repoprotocol.CIArtifact{{Name: repoprotocol.SecurityScanManifestName, SHA256: hex.EncodeToString(mh[:]), SizeBytes: int64(len(raw))}}
+			p := SecurityScanAttestationPolicy{Scan: repoprotocol.SecurityScanPolicy{CI: a.Policy, Inputs: inputs, MaxAge: time.Hour, LeaseID: "lease-7", WorkerID: ci.record.WorkerID}, LeaseID: "lease-7", WorkerID: ci.record.WorkerID, LeaseStart: ci.record.AssignedAt, LeaseExpiry: ci.record.FinishedAt.Add(time.Minute)}
+			host := &scanObservationStub{observation: SecurityScanObservation{Query: q, LeaseID: p.LeaseID, WorkerID: p.WorkerID, Inputs: inputs, StartedAt: ci.record.StartedAt, FinishedAt: ci.record.FinishedAt, Report: report, PolicyPassed: true}}
+			now := ci.record.FinishedAt.Add(time.Second)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch tc {
+			case "wrong lease":
+				host.observation.LeaseID = "other"
+			case "wrong worker":
+				host.observation.WorkerID = "other"
+			case "changed snapshot":
+				host.observation.Inputs.InputSHA256 = strings.Repeat("c", 64)
+			case "changed policy":
+				host.observation.Inputs.PolicySHA256 = strings.Repeat("c", 64)
+			case "wrong artifact":
+				ci.record.Artifacts[0].SHA256 = strings.Repeat("c", 64)
+			case "expired lease":
+				p.LeaseExpiry = ci.record.StartedAt
+			case "signing after expiry":
+				now = p.LeaseExpiry
+			case "stale receipt":
+				now = now.Add(2 * time.Hour)
+			case "failed verdict":
+				host.observation.PolicyPassed = false
+			case "wrong attempt":
+				host.observation.Query.AttemptID = "other"
+			case "canceled":
+				cancel()
+			}
+			receipt, actual, e := a.AttestSecurityScan(ctx, q, host, p, now)
+			if tc != "valid" {
+				if e == nil || receipt.Signature != "" || len(actual) != 0 {
+					t.Fatal("untrusted observation attested")
+				}
+				return
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = repoprotocol.VerifyTenantSecurityScanEvidence(receipt, actual, report, p.Scan, now); e != nil {
+				t.Fatal(e)
+			}
+			generic, err := repoprotocol.SignRemoteCIReceipt(ci.record, a.Policy.SignerKeyID, a.PrivateKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if repoprotocol.VerifyTenantSecurityScanEvidence(generic, actual, report, p.Scan, now) == nil {
+				t.Fatal("generic receipt bypassed guarded signing")
+			}
+			if _, err = a.Attest(ctx, q); err == nil {
+				t.Fatal("generic attestor accepted scan artifact")
+			}
+			genericAttestor := a
+			genericAttestor.Policy.Purpose = ""
+			if _, err = genericAttestor.Attest(ctx, q); err == nil {
+				t.Fatal("generic attestor accepted scanner artifact with generic policy")
+			}
+			if host.calls != 1 || ci.called != 2 {
+				t.Fatal("authoritative sources not fetched exactly once")
+			}
+		})
+	}
+}
