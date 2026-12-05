@@ -52,7 +52,19 @@ CREATE POLICY checkpoint_admission_scope ON public.worker_checkpoint_admissions
 CREATE POLICY checkpoint_object_scope ON public.worker_checkpoint_objects
  TO devplane_checkpoint_custody,devplane_checkpoint_worker,devplane_checkpoint_verifier
  USING(public.devplane_checkpoint_effect_visible(effect_id)) WITH CHECK(public.devplane_checkpoint_effect_visible(effect_id));
+-- Existing evidence stays readable by its authorized tenant. Fresh writes
+-- must also bind to the exact immutable admitted tuple. This is not a
+-- signature verifier or a substitute for the existing run-row transaction.
 CREATE POLICY checkpoint_evidence_scope ON public.worker_checkpoint_evidence
  TO devplane_checkpoint_worker,devplane_checkpoint_verifier
- USING(public.devplane_checkpoint_run_visible(run_id)) WITH CHECK(public.devplane_checkpoint_run_visible(run_id));
+ USING(public.devplane_checkpoint_run_visible(run_id))
+ WITH CHECK (
+ public.devplane_checkpoint_run_visible(run_id)
+ AND EXISTS (
+ SELECT 1 FROM public.worker_checkpoint_admissions a
+ WHERE a.effect_id=worker_checkpoint_evidence.effect_id
+ AND a.run_id=worker_checkpoint_evidence.run_id
+ AND a.lease_sha256=worker_checkpoint_evidence.lease_sha256
+ AND a.key_sha256=worker_checkpoint_evidence.issuer_key_sha256
+ ));
 COMMIT;

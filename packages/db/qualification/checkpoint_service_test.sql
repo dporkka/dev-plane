@@ -3,6 +3,10 @@
 DO $$ BEGIN
  IF current_database() <> 'worker_checkpoint_test' THEN RAISE EXCEPTION 'not fixture'; END IF;
 END $$;
+-- A second run in the same tenant distinguishes tenant visibility from
+-- exact admitted-run binding in the follow-up evidence scope regression.
+INSERT INTO public.agent_runs(id,task_id,status)
+VALUES ('a0000000-0000-4000-8000-000000000007','a0000000-0000-4000-8000-000000000005','queued');
 CREATE ROLE checkpoint_fixture_worker LOGIN INHERIT PASSWORD 'fixture-only';
 CREATE ROLE checkpoint_fixture_verifier LOGIN INHERIT PASSWORD 'fixture-only';
 CREATE ROLE checkpoint_fixture_foreign LOGIN INHERIT PASSWORD 'fixture-only';

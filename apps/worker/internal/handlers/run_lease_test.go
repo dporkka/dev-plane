@@ -367,3 +367,29 @@ func TestRunLeaseExecuteStillCancelsExternallyCanceledRun(t *testing.T) {
 		t.Fatalf("user cancellation not respected: %v", err)
 	}
 }
+
+func TestRunLeaseAcquisitionDBErrorDoesNotReleaseForeignAdmission(t *testing.T) {
+	db := newRunLeaseTestDB(t)
+	if _, err := db.Exec(`UPDATE agent_runs SET status='admitting',execution_lease_token='foreign' WHERE id='queued';
+ CREATE TRIGGER fixture_acquisition_error BEFORE UPDATE OF execution_lease_token ON agent_runs
+ WHEN OLD.execution_lease_token='foreign' BEGIN SELECT RAISE(ABORT,'fixture acquisition failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	executor := &leaseCompletingExecutor{db: db}
+	admission := &countingAdmission{}
+	handler := NewRunHandler(db, slog.Default(), nil).WithRunExecutor(executor).WithRunAdmission(admission).WithRunLease(NewRunLeaseManager(db, slog.Default()))
+	err := handler.HandleRunTriggered(&nats.Msg{Data: []byte(`{"run_id":"queued","task_id":"task-1"}`)})
+	if err == nil {
+		t.Fatal("acquisition error swallowed")
+	}
+	if executor.calls != 0 || admission.releases != 0 {
+		t.Fatalf("unconfirmed ownership changed foreign admission: calls=%d releases=%d", executor.calls, admission.releases)
+	}
+	if !errors.Is(err, ErrRunLeaseUnavailable) {
+		t.Fatalf("missing ownership failure classification: %v", err)
+	}
+	var status, token string
+	if err = db.QueryRow("SELECT status,execution_lease_token FROM agent_runs WHERE id='queued'").Scan(&status, &token); err != nil || status != "admitting" || token != "foreign" {
+		t.Fatal("foreign ownership changed", status, token, err)
+	}
+}
