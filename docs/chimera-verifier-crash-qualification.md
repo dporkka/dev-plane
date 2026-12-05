@@ -43,3 +43,38 @@ Expiration is checked against the database clock; strict commit-instant
 expiry is still not proven. No production provisioning, paid commitment,
 production mutation or automatic HIGH-risk merge. Independent review
 remains mandatory. The configured Codex review credential was unavailable.
+
+## #430/#429 convergence
+
+This validation-only merge preserves ordered parents #430
+15bf6b3ff8b489c48540a0ee9e4a492469ce97e5 and #429
+0d002a3c63fcb756eb38799c5f64577eca161a30, including exact #428, #426,
+#425, #424 and all predecessor histories. #427 offline worker plans and
+#431 retirement and migration custody remain independent. No authority,
+runtime provider, historical migration or production role is changed.
+
+Hosted advisory run 47572943516 failed on the crash fixture's revive
+context-as-argument diagnostic. The helper now takes context first;
+the call site follows it. No suppression or workflow changes.
+Actual disposable PostgreSQL 18.7 rerun passed both migrated worker
+checkpoint and mTLS verifier race fixtures, including the exact child
+SIGKILL after observed durable commit and replacement host replay.
+The prior admission-red.patch and admission-red.log remain separate
+and unchanged. The direct admission-write defect is unresolved; no
+blocked provisioning repair was retried or bypassed.
+
+Actual native Fedora tests passed all 16 NuOS tests using installed
+libc, jemalloc and mimalloc paths. The existing cached Chimera image
+60e57399ed7a6ea10d6a134947a4004931baa6a2fc24090fd925e2e98a327d87
+ran the exact merged compiler probe with no network, read-only root
+and source, dropped capabilities, bounded RAM/CPU/PIDs and temporary
+scratch. All 21 checksummed samples passed (baseline/ThinLTO/PGO).
+These synthetic observations establish harness functionality, not
+native OS comparison or performance promotion. No new image or tools
+were downloaded; native ARM64 and FreeBSD remain unqualified.
+
+Independent admission/epoch authorization, signed private source broker,
+global writer lock ordering, historical migration reconciliation,
+Woodpecker/Dagger runner wiring and independent exact-head review
+remain separate gates. No production mutation, paid commitment,
+automatic merge or new execution authority. HIGH risk, validation only.
