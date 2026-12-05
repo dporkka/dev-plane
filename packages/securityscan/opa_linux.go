@@ -26,7 +26,9 @@ type OPAPolicyDecision struct {
 	DecisionSHA256 string
 }
 
-func parseOPADecision(raw []byte) (bool, error) {
+// ParseOPAPolicyDecision validates the pinned OPA single-expression response.
+// Parsing alone establishes neither execution provenance nor authorization.
+func ParseOPAPolicyDecision(raw []byte) (bool, error) {
 	if err := validateOSVJSON(raw); err != nil {
 		return false, err
 	}
@@ -104,7 +106,7 @@ func (c *HostScannerCatalog) EvaluateOPAPolicy(ctx context.Context, pin OPAPolic
 	if err != nil {
 		return nil, err
 	}
-	allow, err := parseOPADecision(execution.Report)
+	allow, err := ParseOPAPolicyDecision(execution.Report)
 	if err != nil {
 		return nil, err
 	}

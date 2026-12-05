@@ -22,3 +22,5 @@ replace (
 )
 
 replace github.com/ai-dev-control-plane/execution => ../../packages/execution
+
+replace github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan

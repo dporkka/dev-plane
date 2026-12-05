@@ -25,7 +25,7 @@ func TestOPAPolicyDecision(t *testing.T) {
 		{"duplicate", `{"result":[{"expressions":[{"value":true,"value":false,"text":"data.devplane.security.allow","location":{"row":1,"col":1}}]}]}`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			allow, e := parseOPADecision([]byte(tc.raw))
+			allow, e := ParseOPAPolicyDecision([]byte(tc.raw))
 			if (e == nil) != tc.ok || allow != tc.allow {
 				t.Fatalf("unexpected verdict %v %v", allow, e)
 			}

@@ -278,6 +278,24 @@ are outside this protection. A second mandatory root-controlled file,
  non-cooperative in-flight request. Grants may still be replayed within
  validity before revocation; trusted redemption/central revocation is not
  implemented. No trust or revocation files are provisioned by the factory.
+
+Before enabling private-source acquisition, the independent privileged operator
+must provision **both** mandatory control files. Existing installations with
+only the public key fail closed; there is no automatic empty-list migration.
+Preflight the current authority identity, canonical revocation inventory and
+root-controlled regular files and every actual ancestor of each path. Publish
+control-file updates atomically and retain authenticated custody of the current
+revocation state outside the acquisition worker. Do not restore an older
+revocation inventory merely because it is valid JSON or root-owned: this
+implementation does not independently anchor revocation generations or prevent
+rollback after a trusted-state restore. On uncertain custody, suspend issuance
+and acquisition until an independently authorized current state is established;
+rotate/reissue under the operator's reviewed recovery procedure where required.
+Grants are bounded by their signed lifetime but are not single-use. Central
+redemption, independently anchored high-water state, signer provisioning and
+revocation of non-cooperative in-flight requests remain admission gates. Tests
+use synthetic grants and fixture-owned paths; no real trust file is written.
+
 It is a **local source-read authorization**, not a Syntyr Pro entitlement,
 a central revocation service, or a production admission token. Keep the policy
 outside public repositories. Use canonical JSON in this field order:
