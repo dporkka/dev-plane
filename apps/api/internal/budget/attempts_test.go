@@ -59,9 +59,9 @@ func seedAttemptDB(t *testing.T, db *sql.DB) {
 		}
 	}
 }
-func insertAttemptAuthority(t *testing.T, db *sql.DB, cap int64, max int) {
+func insertAttemptAuthority(t *testing.T, db *sql.DB, budgetCap int64, max int) {
 	t.Helper()
-	if _, e := db.Exec("INSERT INTO model_attempt_authorities(run_id,organization_id,policy_sha256,max_spend_microusd,max_attempts) VALUES($1,$2,$3,$4,$5)", attemptRun, attemptOrg, attemptPin, cap, max); e != nil {
+	if _, e := db.Exec("INSERT INTO model_attempt_authorities(run_id,organization_id,policy_sha256,max_spend_microusd,max_attempts) VALUES($1,$2,$3,$4,$5)", attemptRun, attemptOrg, attemptPin, budgetCap, max); e != nil {
 		t.Fatal(e)
 	}
 }

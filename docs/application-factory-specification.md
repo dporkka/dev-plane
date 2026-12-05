@@ -184,3 +184,38 @@ are not sufficient to dispatch. No agent runs, paid model grants, production
 effects or public routes are created. Legacy task scheduling and factory
 planning lease capacity are not yet unified. The original AgentVault migration
 history caveat remains; 032 is additive and candidate-local.
+
+## Fenced execution identity and signed landing fixtures
+
+The factory planning generation is now the epoch of the existing
+`execution.Activation` primitive. The work/preparation-scoped logical
+activation identity survives lease takeover. The transaction-scoped bridge
+checks live preparation, review, holder, generation and expiry before an
+internal effect may be recorded. Migration 033 records only a bounded
+deterministic local digest fixture; the operation and output receipt commit
+together. A higher generation replays the same logical result, conflicting
+inputs fail closed, and revoked/stale leases cannot admit another effect.
+There is no provider, command, tool callback, external dispatch or spend
+authority, and no new public endpoint.
+
+Migration 034 records a signed, canonical factory landing statement and its
+exact CI artifact commitment. The existing signed remote CI policy must
+pin repository, definition, signer and current attempt. A distinct trusted
+landing issuer must establish actual ancestry/landing and independent human
+approvals before signing. The statement binds tenant, preparation, work,
+preview, base, head, generation and all required verifier gates. A server-only
+resolver must independently supply the expected candidate head and live
+transaction-scoped trust policy, never derive them from the receipt.
+Completion and its durable evidence commit atomically under the planning
+fence. Every subsequent factory claim revalidates landed dependencies.
+Missing trust, wrong scope, unsigned evidence, tampering and bare landed
+state fail closed. A landing statement is not a merge command.
+
+No production trust resolver is configured. The SQLite and PostgreSQL tests
+use synthetic issuer keys and independently pinned fixture policies.
+Actual issuer provisioning, authenticated repository custody and policy
+revocation, real runner and provider admission, unified legacy capacity,
+preparation retirement, and a full autonomous application pilot remain
+separate release requirements. Rollback of 033/034 drops evidence; preserve
+durable custody first. Original AgentVault migration 027 history collision
+remains a deployment reconciliation requirement.
