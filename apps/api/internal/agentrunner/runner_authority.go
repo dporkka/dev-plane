@@ -2,6 +2,7 @@ package agentrunner
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -37,7 +38,7 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 
 	now := time.Now().UTC()
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, metadata
+		SELECT id, metadata, expires_at
 		FROM approvals
 		WHERE agent_run_id = $1
 		  AND approval_type = $2
@@ -50,13 +51,14 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 	}
 
 	type candidate struct {
-		id  string
-		raw []byte
+		id     string
+		raw    []byte
+		expiry sql.NullTime
 	}
 	var candidates []candidate
 	for rows.Next() {
 		var item candidate
-		if err := rows.Scan(&item.id, &item.raw); err != nil {
+		if err := rows.Scan(&item.id, &item.raw, &item.expiry); err != nil {
 			_ = rows.Close()
 			return false, fmt.Errorf("scan approved authority: %w", err)
 		}
@@ -111,7 +113,11 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 		if err := json.Unmarshal(raw, &metadata); err != nil {
 			return false, fmt.Errorf("decode authority approval %s for consumption: %w", approvalID, err)
 		}
-		consumedAt, err := json.Marshal(now.Format(time.RFC3339Nano))
+		attemptedAt := time.Now().UTC()
+		if candidate.expiry.Valid && !attemptedAt.Before(candidate.expiry.Time) {
+			continue
+		}
+		consumedAt, err := json.Marshal(attemptedAt.Format(time.RFC3339Nano))
 		if err != nil {
 			return false, fmt.Errorf("encode authority consumption timestamp: %w", err)
 		}
@@ -127,7 +133,11 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 			WHERE id = $3
 			  AND metadata = $4
 			  AND response = 'approved'
-		`, string(updated), now, approvalID, string(raw))
+			  AND agent_run_id = $5
+			  AND approval_type = $6
+			  AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+			  AND expires_at IS NOT DISTINCT FROM $7
+		`, string(updated), attemptedAt, approvalID, string(raw), runID, "capability:"+requested.Operation, candidate.expiry)
 		if err != nil {
 			return false, fmt.Errorf("consume authority approval %s: %w", approvalID, err)
 		}
@@ -136,6 +146,15 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 			return false, fmt.Errorf("check authority approval %s consumption: %w", approvalID, err)
 		}
 		if affected == 1 {
+			// PostgreSQL's CURRENT_TIMESTAMP is fixed at transaction start.
+			// A blocked CAS can commit after expiry. Burn that approval but
+			// never authorize the effect after the recorded deadline.
+			if candidate.expiry.Valid && !time.Now().Before(candidate.expiry.Time) {
+				return false, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
 			return true, nil
 		}
 	}
