@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"sort"
+
+	"github.com/ai-dev-control-plane/repoprotocol/factoryspec"
 )
 
 type privateDiscovery struct {
@@ -18,7 +20,7 @@ type privateDiscovery struct {
 }
 
 // exactRegistryObject rejects unknown, absent and null keys. Duplicate keys
-// are rejected by checkMatrixJSON before this helper is called.
+// are rejected by factoryspec.CheckJSON before this helper is called.
 func exactRegistryObject(raw json.RawMessage, keys ...string) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil || len(m) != len(keys) {
@@ -45,7 +47,7 @@ func discoverPrivateRegistry(r io.Reader, pin string) (privateDiscovery, error) 
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if err = checkMatrixJSON(d, 0); err != nil {
+	if err = factoryspec.CheckJSON(d, 0); err != nil {
 		return result, fmt.Errorf("invalid private registry JSON")
 	}
 	if _, err = d.Token(); err != io.EOF {
