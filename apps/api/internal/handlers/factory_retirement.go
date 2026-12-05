@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/ai-dev-control-plane/scheduler"
 	"github.com/google/uuid"
 )
 
@@ -72,7 +74,17 @@ func (h *Handler) retireRevokedFactoryPreparation(ctx context.Context, req facto
 	if err != nil {
 		return empty, false, err
 	}
-	if preview != req.PreviewSHA256 || factoryAdmissionDigest([]byte(payload)) != preview {
+	// Revoked reviews cannot pass live admission, but the supplied revision
+	// must still recompute to the exact persisted preview.
+	recomputed, err := scheduler.PreviewFactoryDraft(req.Preview)
+	if err != nil {
+		return empty, false, errFactoryAdmission
+	}
+	canonical, err := json.Marshal(recomputed)
+	if err != nil {
+		return empty, false, err
+	}
+	if preview != req.PreviewSHA256 || string(canonical) != payload || factoryAdmissionDigest(canonical) != preview {
 		return empty, false, errFactoryAdmission
 	}
 	receipt := factoryRetirementReceipt{ID: uuid.NewString(), PreparationID: prep, RevocationID: rev, ActorID: actor, PreviewSHA256: preview, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
