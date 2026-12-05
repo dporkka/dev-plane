@@ -11,6 +11,9 @@ import (
 )
 
 func (db *DB) PutWorkItem(ctx context.Context, item repoprotocol.WorkItem) error {
+	if strings.HasPrefix(item.ID, repoprotocol.FactoryExecutionWorkPrefix) {
+		return errors.New("factory work requires fenced persistence")
+	}
 	if err := item.Validate(); err != nil {
 		return fmt.Errorf("validate work item: %w", err)
 	}
@@ -61,6 +64,9 @@ func (db *DB) GetWorkItem(ctx context.Context, id string) (repoprotocol.WorkItem
 }
 
 func (db *DB) PutEvidenceBundle(ctx context.Context, bundle repoprotocol.EvidenceBundle) error {
+	if strings.HasPrefix(strings.TrimSpace(bundle.WorkItemID), repoprotocol.FactoryExecutionWorkPrefix) {
+		return errors.New("factory evidence requires fenced persistence")
+	}
 	if strings.TrimSpace(bundle.WorkItemID) == "" {
 		return errors.New("evidence work_item_id is required")
 	}

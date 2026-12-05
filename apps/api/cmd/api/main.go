@@ -16,23 +16,27 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
-	"github.com/pressly/goose/v3"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/pressly/goose/v3"
 
 	"github.com/ai-dev-control-plane/api/internal/config"
 	"github.com/ai-dev-control-plane/api/internal/server"
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	// Load .env file if present
-	godotenv.Load()
+	_ = godotenv.Load()
 
 	// Load configuration
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid configuration: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// Setup logger
@@ -54,14 +58,18 @@ func main() {
 	db, err := initDB(cfg.DatabaseURL)
 	if err != nil {
 		logger.Error("failed to initialize database", "error", err)
-		os.Exit(1)
+		return 1
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			logger.Error("database close failed", "error", err)
+		}
+	}()
 
 	// Run migrations
 	if err := runMigrations(db, cfg.DatabaseURL); err != nil {
 		logger.Error("failed to run migrations", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	logger.Info("database initialized and migrations applied")
@@ -72,26 +80,40 @@ func main() {
 	// Handle graceful shutdown on SIGTERM/SIGINT
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-
-	addr := fmt.Sprintf(":%s", cfg.Port)
+	outboxDone := make(chan struct{})
 	go func() {
-		logger.Info("server listening", "addr", addr)
-		if err := srv.Start(addr); err != nil && err != http.ErrServerClosed {
-			logger.Error("server error", "error", err)
-			os.Exit(1)
-		}
+		defer close(outboxDone)
+		srv.RunAgentVaultOutbox(ctx)
 	}()
 
-	<-ctx.Done()
-	logger.Info("shutdown signal received")
+	addr := fmt.Sprintf(":%s", cfg.Port)
+	serverErr := make(chan error, 1)
+	go func() {
+		logger.Info("server listening", "addr", addr)
+		serverErr <- srv.Start(addr)
+	}()
+
+	exitCode := 0
+	select {
+	case <-ctx.Done():
+		logger.Info("shutdown signal received")
+	case err := <-serverErr:
+		if err != nil && err != http.ErrServerClosed {
+			logger.Error("server error", "error", err)
+			exitCode = 1
+		}
+	}
+	stop()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server shutdown error", "error", err)
-		os.Exit(1)
+		exitCode = 1
 	}
-	logger.Info("server stopped gracefully")
+	<-outboxDone
+	logger.Info("server stopped")
+	return exitCode
 }
 
 // initDB initializes a database connection based on the DATABASE_URL.
