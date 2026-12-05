@@ -98,15 +98,15 @@ authenticated GitHub CLI transport performs three GET requests: current
 principal, private repository identity/read permission, and pinned commit
 and tree. Mismatches fail closed; no source blobs are retrieved.
 
-The 60-second deadline starts before input validation. Pollable OS
-streams receive a read deadline; unsupported nonregular streams fail
-closed before any network request. Use regular-file redirection
-(`verify-private-reference <sha256> < policy.json`) for portable CLI
-invocation. Inherited shell pipes may not support read deadlines.
-Regular-file filesystem stalls and arbitrary in-process readers are
-not interruptible by this mechanism; use a trusted local regular file
-and finite in-process readers. No background input-reading goroutine
-is created.
+The standalone command owns a 60-second input and metadata budget. An
+input-only process watchdog exits with status 124 if stdin stalls, including
+inherited shell pipes; it is stopped before any network request. Metadata
+requests use the remaining context budget. No caller file deadlines are
+changed, and the metadata verifier consumes bounded policy bytes rather
+than an arbitrary blocking reader. The in-process command dispatcher
+requires a finite reader; only the standalone CLI has the input watchdog.
+Both regular-file redirection and inherited pipes are supported. Require
+a successful process exit as well as a valid receipt.
 
 The receipt binds the supplied policy digest and reports metadata
 verification only. It is not a signed attestation, authorization grant,
