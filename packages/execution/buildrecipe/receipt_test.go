@@ -20,9 +20,14 @@ func TestAuthenticatedCheckpointBindsCurrentEpochAndArtifact(t *testing.T) {
 	payload := []byte("synthetic output")
 	sum := sha256.Sum256(payload)
 	d := strings.Repeat("a", 64)
-	c := Checkpoint{RecipeDigest: d, Phase: "build", Package: "app", InputDigest: d, OutputDigest: hex.EncodeToString(sum[:])}
+	recipe := sample()
+	rid, err := recipe.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Checkpoint{RecipeDigest: rid, Phase: "build", Package: "app", InputDigest: d, OutputDigest: hex.EncodeToString(sum[:])}
 	current := execution.Activation{RunID: "run", ID: "activation", Epoch: 3}
-	intent, err := CheckpointIntent(current, 7, c)
+	intent, err := NewCheckpointIntent(recipe, c.Phase, c.Package, c.InputDigest, current, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +42,15 @@ func TestAuthenticatedCheckpointBindsCurrentEpochAndArtifact(t *testing.T) {
 	}
 	signature := ed25519.Sign(priv, message)
 	verify := func(r CheckpointReceipt, a execution.Activation, key ed25519.PublicKey, data []byte, sig []byte) error {
-		return VerifyCheckpointReceipt(r, intent, a, key, sig, bytes.NewReader(data))
+		return VerifyCheckpointReceipt(recipe, r, intent, a, key, sig, bytes.NewReader(data))
 	}
 	if err := verify(receipt, current, pub, payload, signature); err != nil {
 		t.Fatal(err)
+	}
+	otherRecipe := recipe
+	otherRecipe.Source = strings.Repeat("b", 64)
+	if err := VerifyCheckpointReceipt(otherRecipe, receipt, intent, current, pub, signature, bytes.NewReader(payload)); err == nil {
+		t.Fatal("unrelated recipe accepted")
 	}
 	advanced, _ := current.AdvanceEpoch()
 	if err := verify(receipt, advanced, pub, payload, signature); !errors.Is(err, execution.ErrStaleEpoch) {

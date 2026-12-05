@@ -12,20 +12,6 @@ import (
 	"github.com/ai-dev-control-plane/execution"
 )
 
-// CheckpointIntent uses the existing logical effect identity and epoch fence.
-// The input binds the entire checkpoint input tuple, not its eventual output.
-func CheckpointIntent(a execution.Activation, ordinal uint32, c Checkpoint) (execution.EffectIntent, error) {
-	if _, err := c.Digest(); err != nil {
-		return execution.EffectIntent{}, err
-	}
-	input := struct{ Recipe, Phase, Package, Input string }{c.RecipeDigest, c.Phase, c.Package, c.InputDigest}
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return execution.EffectIntent{}, err
-	}
-	return execution.NewEffectIntent(a, ordinal, execution.Grant{Operation: c.Phase, Resource: c.Package, Revision: c.RecipeDigest}, raw)
-}
-
 // CheckpointReceipt is signed by an independently trusted receipt issuer.
 // The caller must resolve the custody reference in its trusted artifact store.
 type CheckpointReceipt struct {
@@ -48,9 +34,8 @@ func (r CheckpointReceipt) SigningBytes() ([]byte, error) {
 	if r.Effect.Reference == "" || r.Effect.EffectID != r.Intent.ID {
 		return nil, fmt.Errorf("invalid receipt reference or effect identity")
 	}
-	expected, err := CheckpointIntent(execution.Activation{RunID: r.Intent.RunID, ID: r.Intent.ActivationID, Epoch: r.Intent.Epoch}, r.Intent.Ordinal, r.Checkpoint)
-	if err != nil || expected != r.Intent {
-		return nil, fmt.Errorf("checkpoint intent mismatch")
+	if _, err := r.Checkpoint.Digest(); err != nil {
+		return nil, err
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -64,12 +49,20 @@ func (r CheckpointReceipt) SigningBytes() ([]byte, error) {
 // pure verification step: callers must atomically fence the durable commit
 // against the authoritative epoch and resolve the signed custody reference.
 // It neither issues credentials nor authorizes publication or execution.
-func VerifyCheckpointReceipt(r CheckpointReceipt, expected execution.EffectIntent, current execution.Activation, key ed25519.PublicKey, signature []byte, artifact io.Reader) error {
+func VerifyCheckpointReceipt(recipe Recipe, r CheckpointReceipt, expected execution.EffectIntent, current execution.Activation, key ed25519.PublicKey, signature []byte, artifact io.Reader) error {
 	if err := expected.AuthorizeAgainst(current); err != nil {
 		return err
 	}
 	if r.Intent != expected {
 		return fmt.Errorf("receipt differs from admitted intent")
+	}
+	rid, err := recipe.Digest()
+	if err != nil || rid != r.Checkpoint.RecipeDigest {
+		return fmt.Errorf("recipe digest mismatch")
+	}
+	derived, err := NewCheckpointIntent(recipe, r.Checkpoint.Phase, r.Checkpoint.Package, r.Checkpoint.InputDigest, current, expected.Ordinal)
+	if err != nil || derived != expected {
+		return fmt.Errorf("checkpoint intent mismatch")
 	}
 	msg, err := r.SigningBytes()
 	if err != nil {
