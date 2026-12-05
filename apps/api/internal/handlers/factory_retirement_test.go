@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,18 @@ func checkFactoryRetirement(t *testing.T, db *sql.DB, postgres bool) {
 	bad.OrganizationID = reviewMember
 	if _, _, e = h.retireRevokedFactoryPreparation(ctx, bad, prep, reviewCreator); e == nil {
 		t.Fatal("cross tenant retired")
+	}
+	// A retained digest cannot stand in for recomputation of the supplied
+	// preparation revision and its bindings.
+	changed := req
+	changed.Preview.BaseSHA = strings.Repeat("f", 40)
+	if _, _, e = h.retireRevokedFactoryPreparation(ctx, changed, prep, reviewCreator); e == nil {
+		t.Fatal("changed base retired under original preview digest")
+	}
+	changed = req
+	changed.Preview.Specification = append(append([]byte(nil), req.Preview.Specification...), ' ')
+	if _, _, e = h.retireRevokedFactoryPreparation(ctx, changed, prep, reviewCreator); e == nil {
+		t.Fatal("changed specification bytes retired under original digest")
 	}
 	first, created, e := h.retireRevokedFactoryPreparation(ctx, req, prep, reviewCreator)
 	if e != nil || !created || first.ID == "" {

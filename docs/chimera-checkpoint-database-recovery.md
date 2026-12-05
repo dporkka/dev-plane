@@ -4,7 +4,7 @@ Exact #430 and #431 are the ordered parents of convergence
 2d49e5d9cded2f7700986aed4ece7f9b3fb3487a. #431 introduces migration 038,
 tenant-scoped repository serialization of review revocation and terminal
 planning retirement custody. It does not grant live execution or release
-capacity. Preserve #425/#427/#429 independently.
+capacity. The second convergence retains local recovery 25f618477a5373be13e2cb9ad0c7b12741ce10df and exact #432 be8de6c6bbf9cf9122618502eee1cc346bb01d56, including its exact-preview retirement repair. Preserve #425/#427/#429/#433 independently.
 
 Hosted #430 run 47572943516 failed with revive context-as-argument in
 startCheckpointCrashChild. The context is now the first argument at the
