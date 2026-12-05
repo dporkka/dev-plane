@@ -72,10 +72,42 @@ def schema_nodes(schema):
 
 
 def check_refs(value):
-    for node in schema_nodes(value):
+    # Restrict this diagnostic profile to JSON Pointer references to audited
+    # standard schema nodes. Reject embedded resources and alternate dialects.
+    nodes = list(schema_nodes(value))
+    audited = {id(node) for node in nodes}
+    from urllib.parse import unquote
+    for node in nodes:
+        if node is not value and ("$id" in node or "$schema" in node):
+            raise ValueError("embedded schema resource unsupported")
         for key in ("$ref", "$dynamicRef", "$recursiveRef"):
-            if key in node and (not isinstance(node[key], str) or not node[key].startswith("#")):
+            if key not in node:
+                continue
+            ref = node[key]
+            if not isinstance(ref, str) or not ref.startswith("#"):
                 raise ValueError("nonlocal schema reference")
+            pointer = unquote(ref[1:], errors="strict")
+            target = value
+            if pointer:
+                if not pointer.startswith("/"):
+                    raise ValueError("non-pointer schema reference unsupported")
+                try:
+                    for token in pointer[1:].split("/"):
+                        if re.search(r"~(?![01])", token):
+                            raise ValueError("invalid JSON Pointer escape")
+                        token = token.replace("~1", "/").replace("~0", "~")
+                        if isinstance(target, list):
+                            if not re.fullmatch(r"0|[1-9][0-9]*", token):
+                                raise ValueError("invalid array index")
+                            target = target[int(token)]
+                        elif isinstance(target, dict):
+                            target = target[token]
+                        else:
+                            raise ValueError("invalid JSON Pointer target")
+                except (KeyError, IndexError, ValueError) as exc:
+                    raise ValueError("unresolved schema reference") from exc
+            if id(target) not in audited and type(target) is not bool:
+                raise ValueError("reference outside schema nodes")
 
 
 def load_schema(path):
@@ -192,9 +224,9 @@ def validate_shard(args):
 
 
 def replay_shard(args):
-    _, _, out, binding, start, end, members = args
-    expected = read_receipt(out / f"shard-{start:06d}-{end:06d}.json", binding, start, end, members)
-    if compute_shard(args) != expected:
+    work, expected = args
+    start, end = work[4:6]
+    if compute_shard(work) != expected:
         raise ValueError(f"receipt replay mismatch: {start}-{end}")
     return start
 
@@ -254,15 +286,17 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
         raise ValueError("input changed during assessment; quarantine receipts")
     counts = dict.fromkeys(("records", *CATEGORIES), 0)
     receipts = []
+    work = []
     for start, end in expected:
         path = out / f"shard-{start:06d}-{end:06d}.json"
         if path.exists():
             receipt = read_receipt(path, binding, start, end, index[start:end])
             receipts.append(receipt["receipt_sha256"])
+            if replay:
+                work.append(((archive, schema, out, binding, start, end, index[start:end]), receipt))
             for key in counts:
                 counts[key] += receipt["counts"][key]
     if replay:
-        work = [(archive, schema, out, binding, start, end, index[start:end]) for start, end in expected if (out / f"shard-{start:06d}-{end:06d}.json").exists()]
         if workers == 1:
             for item in work:
                 replay_shard(item)
