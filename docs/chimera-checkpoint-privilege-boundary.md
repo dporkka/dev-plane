@@ -52,8 +52,8 @@ one-way revocation and owner-side append-only trigger behavior. It is
 not proof of actual application login role wiring.
 
 Existing #417 changes cover guarded migration entrypoints and checkpoint
-database-clock/lock deadline checks. Acquisition, renewal and sweeper
-still take a caller clock; strict commit-time fencing is not guaranteed.
+database-clock/lock deadline checks. The subsequent lease-clock candidate removes caller-clock arguments from
+live acquisition, renewal and sweep; strict commit-time fencing is still not guaranteed.
 No new clock authority or production execution provider is introduced.
 
 Hosted advisory runs 47567567059 (#415) and 47567669555 (#416) succeeded,
