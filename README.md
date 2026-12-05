@@ -607,3 +607,13 @@ MIT License. See [LICENSE](LICENSE) for details.
 <p align="center">
   Built with Go + Next.js + NATS
 </p>
+
+
+AgentVault dead-letter recovery is disabled by default. A deployment administrator
+may set `AGENTVAULT_RECOVERY_ORG_ID` to a canonical organization UUID, alongside
+the existing allowed project UUID, receiver URL/token, and `sha256-v1` receipt
+mode. This adds only an organization-conditioned recovery capability to the
+server's default policy engine. It does not load organization policy records
+from the policy CRUD API, change other capabilities, or bypass the live
+membership, project, repository, destination, and atomic audit checks.
+No automatic production opt-in is performed.
