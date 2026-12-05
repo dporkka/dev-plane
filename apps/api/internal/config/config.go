@@ -26,6 +26,7 @@ type Config struct {
 	AgentVaultToken            string
 	AgentVaultProject          string
 	AgentVaultAllowedProjectID string
+	AgentVaultReceiptMode      string
 	SecretKeys                 string
 }
 
@@ -37,6 +38,10 @@ func Load() (*Config, error) {
 		return nil, errors.New("JWT_SECRET must be at least 32 characters")
 	}
 
+	receiptMode := EnvOrDefault("AGENTVAULT_RECEIPT_MODE", "path-v1")
+	if receiptMode != "path-v1" && receiptMode != "sha256-v1" {
+		return nil, errors.New("invalid AGENTVAULT_RECEIPT_MODE")
+	}
 	return &Config{
 		Port:                       EnvOrDefault("PORT", "8080"),
 		DatabaseURL:                EnvOrDefault("DATABASE_URL", "file:./data/dev.db?_journal_mode=WAL"),
@@ -55,6 +60,7 @@ func Load() (*Config, error) {
 		AgentVaultToken:            EnvOrDefault("AGENTVAULT_TOKEN", ""),
 		AgentVaultProject:          EnvOrDefault("AGENTVAULT_PROJECT", "dev-plane"),
 		AgentVaultAllowedProjectID: EnvOrDefault("AGENTVAULT_ALLOWED_PROJECT_ID", ""),
+		AgentVaultReceiptMode:      receiptMode,
 		SecretKeys:                 EnvOrDefault("SECRET_ENCRYPTION_KEYS", ""),
 	}, nil
 }
