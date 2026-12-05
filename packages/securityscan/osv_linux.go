@@ -4,7 +4,9 @@ package securityscan
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -303,14 +305,9 @@ func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, max
 		}
 		seen[f.Name] = true
 		total += f.UncompressedSize64
-		member, err := f.Open()
+		data, err := readVerifiedOSVMember(ctx, f)
 		if err != nil {
-			return 0, 0, errors.New("unreadable OSV database member")
-		}
-		data, readErr := io.ReadAll(io.LimitReader(member, int64(f.UncompressedSize64)+1))
-		closeErr := member.Close()
-		if readErr != nil || closeErr != nil || uint64(len(data)) != f.UncompressedSize64 || crc32.ChecksumIEEE(data) != f.CRC32 {
-			return 0, 0, errors.New("corrupt OSV database member")
+			return 0, 0, err
 		}
 		if err = validateOSVJSON(data); err != nil {
 			return 0, 0, errors.New("invalid OSV database JSON")
@@ -387,6 +384,52 @@ func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, max
 		}
 	}
 	return len(z.File), total, nil
+}
+
+// readVerifiedOSVMember checks both decoded content and consumption of the
+// entire declared compressed extent. A buffered ByteReader lets flate stop
+// exactly at its stream end without hiding trailing bytes via read-ahead.
+func readVerifiedOSVMember(ctx context.Context, f *zip.File) ([]byte, error) {
+	if f.CompressedSize64 > 512<<20 || f.UncompressedSize64 > 4<<20 {
+		return nil, errors.New("OSV member size outside profile")
+	}
+	raw, err := f.OpenRaw()
+	if err != nil {
+		return nil, err
+	}
+	limited := &io.LimitedReader{R: snapshotContextReader{ctx, raw}, N: int64(f.CompressedSize64)}
+	var decoded io.Reader = limited
+	var buffered *bufio.Reader
+	var decompressor io.ReadCloser
+	switch f.Method {
+	case zip.Store:
+		if f.CompressedSize64 != f.UncompressedSize64 {
+			return nil, errors.New("invalid stored OSV member size")
+		}
+	case zip.Deflate:
+		buffered = bufio.NewReader(limited)
+		decompressor = flate.NewReader(buffered)
+		decoded = decompressor
+	default:
+		return nil, errors.New("unsupported OSV compression")
+	}
+	data, readErr := io.ReadAll(io.LimitReader(snapshotContextReader{ctx, decoded}, int64(f.UncompressedSize64)+1))
+	if decompressor != nil {
+		closeErr := decompressor.Close()
+		if readErr == nil {
+			readErr = closeErr
+		}
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limited.N != 0 || (buffered != nil && buffered.Buffered() != 0) || uint64(len(data)) != f.UncompressedSize64 || crc32.ChecksumIEEE(data) != f.CRC32 {
+		return nil, errors.New("corrupt or trailing OSV member bytes")
+	}
+	return data, nil
 }
 func osvObject(raw []byte, allowed ...string) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage

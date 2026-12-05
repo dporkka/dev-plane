@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -88,7 +89,11 @@ func (r snapshotContextReader) Read(p []byte) (int, error) {
 	if e := r.ctx.Err(); e != nil {
 		return 0, e
 	}
-	return r.source.Read(p)
+	n, e := r.source.Read(p)
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return n, e
 }
 func snapshotFresh(m DatabaseSnapshotManifest, p DatabaseSnapshotPolicy, now time.Time) bool {
 	return !m.IssuedAt.IsZero() && !m.IssuedAt.After(now) && m.ExpiresAt.After(now) && m.ExpiresAt.After(m.IssuedAt) && now.Sub(m.IssuedAt) <= p.MaxAge && m.ExpiresAt.Sub(m.IssuedAt) <= p.MaxAge
@@ -101,6 +106,39 @@ func snapshotFresh(m DatabaseSnapshotManifest, p DatabaseSnapshotPolicy, now tim
 // reserve disk/memory externally and provide a deadline-aware source Reader;
 // cancellation cannot interrupt an arbitrary blocked Reader.Read call.
 func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, raw, signature []byte, p DatabaseSnapshotPolicy) (*PreparedDatabaseSnapshot, error) {
+	return prepareDatabaseSnapshot(ctx, dir, source, raw, signature, p, nil)
+}
+
+// PrepareDatabaseSnapshotFromStream owns source from entry through return.
+// The trusted source must implement Close that is safe concurrently with Read,
+// promptly interrupts blocked reads and returns promptly itself (e.g. os.Pipe
+// or an appropriate HTTP response body). This contract is not guaranteed by
+// arbitrary io.ReadCloser implementations. No reader goroutine is abandoned.
+func PrepareDatabaseSnapshotFromStream(ctx context.Context, dir string, source io.ReadCloser, raw, signature []byte, p DatabaseSnapshotPolicy) (*PreparedDatabaseSnapshot, error) {
+	if source == nil {
+		return nil, errors.New("missing owned database stream")
+	}
+	closeSource := sync.OnceValue(source.Close)
+	result, err := prepareDatabaseSnapshot(ctx, dir, source, raw, signature, p, closeSource)
+	closeErr := closeSource()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		_ = result.Close()
+		return nil, closeErr
+	}
+	if err = ctx.Err(); err != nil {
+		_ = result.Close()
+		return nil, err
+	}
+	if !snapshotFresh(result.manifest, p, time.Now()) {
+		_ = result.Close()
+		return nil, errors.New("database snapshot expired during source closure")
+	}
+	return result, nil
+}
+func prepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, raw, signature []byte, p DatabaseSnapshotPolicy, closeSource func() error) (*PreparedDatabaseSnapshot, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
@@ -129,6 +167,10 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 	}
 	ctx, cancel := context.WithDeadline(ctx, m.ExpiresAt)
 	defer cancel()
+	if closeSource != nil {
+		stop := context.AfterFunc(ctx, func() { _ = closeSource() })
+		defer stop()
+	}
 	info, e := os.Lstat(dir)
 	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
 		return nil, errors.New("database staging requires private directory")

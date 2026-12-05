@@ -98,7 +98,7 @@ func preflightZIPDirectory(ctx context.Context, r io.ReaderAt, size int64, maxRe
 		compressed := uint64(le.Uint32(header[20:24]))
 		expanded := le.Uint32(header[24:28])
 		local := uint64(le.Uint32(header[42:46]))
-		if flags & ^uint16(0x0808) != 0 || (method != 0 && method != 8) || compressed == 0xffffffff || expanded == 0xffffffff || local == 0xffffffff || local > offset || offset-local < 30 || extra != 0 || comment != 0 {
+		if flags & ^uint16(0x0808) != 0 || (method != 0 && method != 8) || compressed == 0xffffffff || expanded == 0xffffffff || local == 0xffffffff || local > offset || offset-local < 30 || extra != 0 || comment != 0 || (method == 0 && compressed != uint64(expanded)) {
 			return bad
 		}
 		metadata := make([]byte, int(skip))
@@ -159,5 +159,5 @@ func preflightZIPDirectory(ctx context.Context, r io.ReaderAt, size int64, maxRe
 	if actual != count {
 		return bad
 	}
-	return nil
+	return ctx.Err()
 }

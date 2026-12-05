@@ -12,12 +12,18 @@ import (
 // Keep process exit and pipe EOF independent. exec.Cmd's WaitDelay can be
 // masked by an ExitError, which is meaningful to scanners such as Semgrep.
 func runBoundedScannerCommand(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = reader.Close(); _ = writer.Close() }()
 	cmd.Stdout = writer
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}

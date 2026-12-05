@@ -5,8 +5,10 @@ package securityscan
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"context"
 	"encoding/binary"
+	"hash/crc32"
 	"strings"
 	"testing"
 )
@@ -132,6 +134,42 @@ func TestOSVSeverityExactBounds(t *testing.T) {
 	}{{"0", true}, {"7.5", true}, {"10.000", true}, {"10.0000000000000001", false}, {"-0.0000000000000000000001", false}, {"NaN", false}, {"1e1", false}, {"", false}} {
 		if validOSVSeverity(tc.v) != tc.ok {
 			t.Fatalf("severity %q: expected %v", tc.v, tc.ok)
+		}
+	}
+}
+
+func TestOSVDeflateTrailingBytes(t *testing.T) {
+	body := []byte(`{"id":"TEST-1","affected":[{"package":{"ecosystem":"npm","name":"example"},"versions":["1.0.0"]}]}`)
+	var compressed bytes.Buffer
+	f, e := flate.NewWriter(&compressed, flate.DefaultCompression)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(body); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.Close(); e != nil {
+		t.Fatal(e)
+	}
+	for _, trailing := range []bool{false, true} {
+		payload := bytes.Clone(compressed.Bytes())
+		if trailing {
+			payload = append(payload, 0, 0, 0)
+		}
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		w, e := z.CreateRaw(&zip.FileHeader{Name: "TEST-1.json", Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(body), CompressedSize64: uint64(len(payload)), UncompressedSize64: uint64(len(body))})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = w.Write(payload); e != nil {
+			t.Fatal(e)
+		}
+		if e = z.Close(); e != nil {
+			t.Fatal(e)
+		}
+		if e = validateOSVDatabase(b.Bytes()); (e != nil) != trailing {
+			t.Fatalf("trailing %v: %v", trailing, e)
 		}
 	}
 }
