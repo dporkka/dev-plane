@@ -18,7 +18,14 @@ const (
 	defaultNulangVerificationPollInterval = 250 * time.Millisecond
 	maxNulangDurableLogChunkBytes         = 64 * 1024
 	nulangCancelTimeout                   = 5 * time.Second
+	nulangStartAckTimeout                 = 5 * time.Second
 )
+
+// ErrNulangStartOutcomeUnknown means the command may have been accepted remotely.
+// Do not replay or assume it stopped. A server-side read-only lookup by request
+// identity is required to reconcile a lost start acknowledgement.
+var ErrNulangStartOutcomeUnknown = errors.New("Nulang durable start outcome unknown")
+var ErrNulangCancellationUnconfirmed = errors.New("Nulang durable cancellation unconfirmed")
 
 // NulangVerificationProvider is the verifier-facing Nulang runtime adapter.
 // It preserves unary execution for short commands and uses Nulang Cloud's
@@ -119,7 +126,10 @@ func (p *NulangVerificationProvider) ExecuteCommand(ctx context.Context, session
 	return p.executeDurableCommand(ctx, sessionID, cmd, timeout)
 }
 
-func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, sessionID string, cmd Command, timeout time.Duration) (*CommandResult, error) {
+func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, sessionID string, cmd Command, timeout time.Duration) (_ *CommandResult, retErr error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	command, args, err := normalizeNulangCommand(cmd)
 	if err != nil {
 		return nil, err
@@ -139,18 +149,33 @@ func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, 
 	}
 	var job nulangExecJob
 	path := "/workspaces/" + url.PathEscape(sessionID) + "/exec/jobs"
-	if err := p.doJSON(ctx, http.MethodPost, path, start, &job, requestID); err != nil {
-		return nil, fmt.Errorf("start durable Nulang exec: %w", err)
+	// Once the start is in flight, retain a bounded acknowledgement window
+	// even if the caller cancels. Otherwise cancellation loses the only job ID.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ackCtx, ackCancel := context.WithTimeout(context.WithoutCancel(ctx), nulangStartAckTimeout)
+	err = p.doJSON(ackCtx, http.MethodPost, path, start, &job, requestID)
+	ackCancel()
+	if err != nil {
+		return nil, errors.Join(ctx.Err(), fmt.Errorf("%w (request %s): %v", ErrNulangStartOutcomeUnknown, requestID, err))
 	}
 	if strings.TrimSpace(job.JobID) == "" {
-		return nil, errors.New("start durable Nulang exec: empty job id")
+		return nil, errors.Join(ctx.Err(), fmt.Errorf("%w (request %s): empty job id", ErrNulangStartOutcomeUnknown, requestID))
 	}
+	jobID := job.JobID
+	// The remote job ID is now known. All cancellation paths (including
+	// status reads) must preserve an unconfirmed cancellation error.
+	defer func() {
+		if ctx.Err() != nil && retErr != nil {
+			retErr = errors.Join(retErr, p.cancelDurableJob(sessionID, jobID, requestID))
+		}
+	}()
 
 	var stdout, stderr strings.Builder
 	var stdoutOffset, stderrOffset uint64
 	for {
 		if err := ctx.Err(); err != nil {
-			p.cancelDurableJob(sessionID, job.JobID, requestID)
 			return nil, err
 		}
 
@@ -161,7 +186,6 @@ func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, 
 		var logs nulangExecJobLogs
 		if err := p.doJSON(ctx, http.MethodGet, logsPath, nil, &logs, ""); err != nil {
 			if ctx.Err() != nil {
-				p.cancelDurableJob(sessionID, job.JobID, requestID)
 				return nil, ctx.Err()
 			}
 			return nil, fmt.Errorf("read durable Nulang exec logs: %w", err)
@@ -192,10 +216,7 @@ func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, 
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			p.cancelDurableJob(sessionID, job.JobID, requestID)
+			timer.Stop()
 			return nil, ctx.Err()
 		case <-timer.C:
 		}
@@ -229,13 +250,24 @@ func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, 
 	}
 }
 
-func (p *NulangVerificationProvider) cancelDurableJob(sessionID, jobID, startRequestID string) {
+func (p *NulangVerificationProvider) cancelDurableJob(sessionID, jobID, startRequestID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), nulangCancelTimeout)
 	defer cancel()
 	requestID := "cancel:" + startRequestID
 	path := "/workspaces/" + url.PathEscape(sessionID) + "/exec/jobs/" + url.PathEscape(jobID) + "/cancel"
 	var ignored nulangExecJob
-	_ = p.doJSON(ctx, http.MethodPost, path, nulangCancelExecJobRequest{RequestID: requestID}, &ignored, requestID)
+	if err := p.doJSON(ctx, http.MethodPost, path, nulangCancelExecJobRequest{RequestID: requestID}, &ignored, requestID); err != nil {
+		return fmt.Errorf("%w (job %s): %v", ErrNulangCancellationUnconfirmed, jobID, err)
+	}
+	if ignored.JobID != jobID {
+		return fmt.Errorf("%w: cancellation response job mismatch", ErrNulangCancellationUnconfirmed)
+	}
+	switch ignored.State {
+	case nulangExecJobSucceeded, nulangExecJobFailed, nulangExecJobCancelled, nulangExecJobTimedOut, nulangExecJobInterrupted:
+		return nil
+	default:
+		return fmt.Errorf("%w (job %s): nonterminal response", ErrNulangCancellationUnconfirmed, jobID)
+	}
 }
 
 func durableVerificationRequestID(sessionID string, argv []string, dir string, env map[string]string, timeout time.Duration) (string, error) {

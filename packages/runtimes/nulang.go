@@ -457,6 +457,11 @@ func (p *NulangCloudProvider) doJSON(ctx context.Context, method, path string, b
 	if key := strings.TrimSpace(idempotencyKey); key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
+	// The draft durable start API has no qualified read-only reconciliation
+	// endpoint yet. Suppress implicit net/http replay of its POST body.
+	if method == http.MethodPost && strings.HasSuffix(path, "/exec/jobs") {
+		req.GetBody = nil
+	}
 	resp, err := p.RemoteProvider.do(req)
 	if err != nil {
 		return err
