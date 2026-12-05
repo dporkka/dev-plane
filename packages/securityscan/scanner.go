@@ -58,13 +58,16 @@ type ScanResult struct {
 
 // Finding represents a single security finding from a scan.
 type Finding struct {
-	Severity   string `json:"severity"`       // critical, high, medium, low, info
-	Rule       string `json:"rule"`           // Rule or check that triggered
-	File       string `json:"file"`           // File path where finding occurred
-	Line       int    `json:"line,omitempty"` // Line number (0 if unknown)
-	Message    string `json:"message"`        // Human-readable description
-	Confidence string `json:"confidence"`     // high, medium, low
-	Fix        string `json:"fix,omitempty"`  // Suggested fix if available
+	Severity         string `json:"severity"`       // critical, high, medium, low, info
+	Rule             string `json:"rule"`           // Rule or check that triggered
+	File             string `json:"file"`           // File path where finding occurred
+	Line             int    `json:"line,omitempty"` // Line number (0 if unknown)
+	Message          string `json:"message"`        // Human-readable description
+	Confidence       string `json:"confidence"`     // high, medium, low
+	PackageName      string `json:"package_name,omitempty"`
+	PackageVersion   string `json:"package_version,omitempty"`
+	PackageEcosystem string `json:"package_ecosystem,omitempty"`
+	Fix              string `json:"fix,omitempty"` // Suggested fix if available
 }
 
 // ScanSummary provides aggregated statistics for a scan.
