@@ -82,3 +82,30 @@ requires local disposable PostgreSQL executables. Run `npm run test:postgres` to
 The scaffold is not yet admitted to the generator or exposed through API/MCP
 or Dev Plan execution. The advisory Fastify option points to this candidate,
 not any existing product source tree.
+
+## Resource API and PostgreSQL reference store
+
+Bind an explicit resource definition, distinct write permission and trusted
+RecordStore in buildApp({crud: [...]}); no CRUD endpoints exist without a binding.
+Read/write permissions are checked before storage, and writes require both.
+The generated operations are GET/POST /api/v1/resources/<resource>/records
+and GET/PUT/DELETE /api/v1/resources/<resource>/records/<uuid>.
+PUT replaces the complete declared value object and requires its revision;
+DELETE requires the revision query parameter. A stale or invisible mutation
+returns 409 without disclosing another tenant's record. A read of an invisible
+record returns 404. The generic PostgreSQL store uses a tenant/resource/id
+primary key, FORCE RLS, explicit tenant predicates, bound values, bounded
+pagination and revision-checked updates. It is a reference store, not a
+substitute for application-specific relational constraints and indexes.
+Run npm run test:postgres to exercise real tenant isolation and competing
+updates on a disposable local database.
+
+resourceDocument produces an offline OpenAPI 3.1 description from the same
+binding specifications. It does not expose an unauthenticated documentation
+route or declare that a provider is qualified. membershipAuthenticator composes
+a trusted identity verifier and a trusted membership authority; only active,
+exact issuer/subject/tenant membership supplies permissions. Provider signature
+verification, database-backed membership lifecycle, session revocation and
+browser administration still require separate implementation and qualification.
+The default app remains deny-by-default. No sample authorization tokens are
+enabled outside test fixtures.

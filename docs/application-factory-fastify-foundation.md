@@ -39,3 +39,28 @@ records, dependency/SBOM evidence, supported versions, independent review,
 actual database and browser acceptance evidence and a declared capability
 contract. The Fastify stack-advisor choice remains unqualified; no
 provisioning, source admission or deployment is authorized by this candidate.
+
+## Resource contract continuation
+
+The original standalone scaffold now has a bounded CRUD route generator,
+schema-derived OpenAPI 3.1 document, trusted membership composition contract,
+and a PostgreSQL reference record store. Read and write permissions are
+distinct. Write mutations require the current revision; invalid input and
+unauthorized requests do not reach storage. These capabilities do not
+implement a production identity provider or a browser admin application.
+
+The existing registry contains the independent TypeScript candidate at
+version 0.1.0 with review-required readiness and exact file digests.
+The existing manifest uses backend typescript; stack advice uses fastify.
+Run application-factory verify-foundation <checkout> to verify the pins.
+This is an integrity-only receipt, never authority to generate or deploy.
+generate, handoff and verified-lifecycle share renderPlan and reject the
+review-required candidate. Private source resolution retains the explicit
+reference-only product repository denial. No general VCS/agent capability
+is disabled for authorized ordinary product development; other source-copy
+surfaces require independently governed provenance checks.
+
+The PostgreSQL fixture uses the same resource engine for three unrelated
+resource definitions (assets, locations, operational metrics), including
+tenant denial and conflicting revisions. This is not a claim that three
+complete generated applications have been delivered.

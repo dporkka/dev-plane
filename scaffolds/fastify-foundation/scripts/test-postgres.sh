@@ -16,13 +16,17 @@ admin=$(id -un)
 psql_cmd=(psql -X -v ON_ERROR_STOP=1 -h "$root/socket" -p 5432 -U "$admin")
 "${psql_cmd[@]}" -d postgres -c 'CREATE DATABASE foundation_test' >/dev/null
 "${psql_cmd[@]}" -d foundation_test -f migrations/001_sample_records.sql >/dev/null
+"${psql_cmd[@]}" -d foundation_test -f migrations/002_resource_records.sql >/dev/null
 "${psql_cmd[@]}" -d foundation_test <<'SQL' >/dev/null
 CREATE ROLE foundation_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 GRANT USAGE ON SCHEMA public TO foundation_runtime;
 GRANT SELECT, INSERT ON sample_records TO foundation_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON foundation_records TO foundation_runtime;
 GRANT USAGE, SELECT ON SEQUENCE sample_records_id_seq TO foundation_runtime;
 INSERT INTO sample_records(tenant_id,name) VALUES
  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','alpha'),
  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','beta');
 SQL
 FOUNDATION_TEST_SOCKET="$root/socket" node dist/integration/postgres.js
+
+FOUNDATION_TEST_SOCKET="$root/socket" node dist/integration/resource-postgres.js

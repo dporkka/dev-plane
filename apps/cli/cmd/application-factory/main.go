@@ -236,6 +236,19 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 && args[0] == "verify-foundation" {
+		root, err := os.OpenRoot(args[1])
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		result, err := verifyFoundationPins(rootedFoundationFS{root})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(result)
+	}
+
 	if len(args) == 1 && args[0] == "stack-options" {
 		return json.NewEncoder(out).Encode(stackadvisor.Options())
 	}
@@ -354,7 +367,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory stack-options | stack-advise <json|toml> | plan | plan-target <matrix-file> <sha256> <target> | registry | discover-private <sha256> | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <private-parent>")
+		return fmt.Errorf("usage: application-factory verify-foundation <checkout> | stack-options | stack-advise <json|toml> | plan | plan-target <matrix-file> <sha256> <target> | registry | discover-private <sha256> | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <private-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {

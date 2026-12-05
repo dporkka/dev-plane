@@ -15,6 +15,10 @@ export function defineResource(input: Resource): Resource {
   return Object.freeze({id:input.id,permission:input.permission,fields:Object.freeze(fields)});
 }
 
+export function isBoundedText(value:unknown):value is string {
+ return typeof value==='string'&&value.length<=256&&!value.includes('\0')&&!/[\uD800-\uDFFF]/u.test(value);
+}
+
 type GridQuery = Readonly<{limit:number;offset:number;sort?:string;filter?:Readonly<{field:string;value:string}>}>;
 function object(input:unknown,keys:readonly string[]): Record<string,unknown> {
   if (typeof input!=='object' || input===null || Array.isArray(input) || ![Object.prototype,null].includes(Object.getPrototypeOf(input)) || Object.keys(input).some(key=>!keys.includes(key))) throw new Error('invalid query shape');
@@ -35,7 +39,7 @@ export function compileGridQuery(resource:Resource,input:unknown):GridQuery {
   if (raw.filter!==undefined) {
     const filter=object(raw.filter,['field','value']);
     const field=filter.field, value=filter.value;
-    if (typeof field!=='string'||typeof value!=='string'||value.length>256||!resource.fields.some(f=>f.id===field&&f.filterable&&f.kind==='text')) throw new Error('unsupported filter');
+    if (typeof field!=='string'||!isBoundedText(value)||!resource.fields.some(f=>f.id===field&&f.filterable&&f.kind==='text')) throw new Error('unsupported filter');
     result.filter={field,value};
   }
   return result;
