@@ -1,8 +1,10 @@
 package events
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,7 +30,7 @@ func NewAccountBound(endpoint string, expected BrokerIdentity) (*Bus, error) {
 		strings.TrimSpace(expected.Domain) != expected.Domain {
 		return nil, errors.New("missing or invalid expected broker identity")
 	}
-	nc, err := nats.Connect(endpoint, nats.NoReconnect(), nats.Timeout(5*time.Second))
+	nc, err := nats.Connect(endpoint, nats.CustomInboxPrefix(principalReplyPrefix(expected.Principal)), nats.NoReconnect(), nats.Timeout(5*time.Second))
 	if err != nil {
 		return nil, errors.New("connect to expected broker failed")
 	}
@@ -68,4 +70,11 @@ func NewAccountBound(endpoint string, expected BrokerIdentity) (*Bus, error) {
 	b := &Bus{nc: nc, js: js, streams: make(map[string]nats.StreamConfig), identity: &expected}
 	verified = true
 	return b, nil
+}
+
+// principalReplyPrefix maps an exact authenticated principal expectation to
+// one bounded, subject-safe reply namespace. Broker ACLs must independently
+// enforce this namespace; a client-selected prefix is not authorization.
+func principalReplyPrefix(principal string) string {
+	return fmt.Sprintf("_INBOX.dp.%x", sha256.Sum256([]byte(principal)))
 }
