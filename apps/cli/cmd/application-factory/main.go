@@ -29,6 +29,25 @@ func capabilityDependencies() map[string][]string { return factoryspec.Capabilit
 func plan(r io.Reader) (Plan, error) { return factoryspec.PlanManifest(r) }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 7 && args[0] == "verify-environment-contents" {
+		return writeEnvironmentContents(in, out, args[1:])
+	}
+	if len(args) == 1 && args[0] == "plan-build" {
+		return writeBuildRecipePlan(in, out)
+	}
+	if len(args) == 3 && args[0] == "lock-environment" {
+		recipe, err := openReceipt(args[1])
+		if err != nil {
+			return err
+		}
+		defer func() { _ = recipe.Close() }()
+		result, err := lockEnvironment(in, recipe, args[2])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(result)
+	}
+
 	if len(args) == 2 && args[0] == "verify-private-reference" {
 		// In-process callers provide finite readers. The standalone CLI
 		// uses the process-owned input watchdog in main instead.
@@ -173,7 +192,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(providerRegistry())
 	}
 	if len(args) != 1 || args[0] != "plan" {
-		return fmt.Errorf("usage: application-factory plan | plan-spec <sha256> | plan-target <matrix-file> <sha256> <target> | registry | discover-private <sha256> | verify-private-reference <sha256> | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <sha256> <signed-grant-file> <private-parent>")
+		return fmt.Errorf("usage: application-factory plan | plan-spec <sha256> | verify-environment-contents <recipe-file> <sha256> <source> <toolchain> <dependencies> <policy> | plan-build | lock-environment <recipe-file> <sha256> | plan-target <matrix-file> <sha256> <target> | registry | discover-private <sha256> | verify-private-reference <sha256> | capabilities | native-tokens <json|typescript|license> | lifecycle <baseline-manifest> | verified-lifecycle <baseline-manifest> <receipt-file> <checkout> <repository-id> <candidate-sha> | generate <workspace-parent> | handoff <receipt-file> <checkout> <repository-id> <candidate-sha> | resolve-private-source <policy-file> <sha256> <signed-grant-file> <private-parent>")
 	}
 	p, err := plan(in)
 	if err != nil {
