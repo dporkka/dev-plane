@@ -198,3 +198,23 @@ class AssessmentTests(unittest.TestCase):
             with patch('osv_schema_assessment.read_receipt', side_effect=read_and_remove):
                 with self.assertRaisesRegex(ValueError, 'receipt disappeared'):
                     assess(*args, workers=1, replay=True)
+
+    def test_receipt_replacement_after_initial_validation_rejected(self):
+        from unittest.mock import patch
+        from osv_schema_assessment import assess, digest, hash_value, read_receipt
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td); schema = p / 'schema.json'; archive = p / 'records.zip'; out = p / 'out'
+            schema.write_text(json.dumps({'$schema': 'https://json-schema.org/draft/2020-12/schema'}))
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('a.json', '{}')
+            args = (archive, schema, digest(archive), digest(schema), out)
+            assess(*args, workers=1)
+            def read_and_replace(*args):
+                value = read_receipt(*args)
+                changed = dict(value); changed.pop('receipt_sha256'); changed['coverage_sha256'] = '0' * 64
+                changed['receipt_sha256'] = hash_value(changed)
+                args[0].write_text(json.dumps(changed))
+                return value
+            with patch('osv_schema_assessment.read_receipt', side_effect=read_and_replace):
+                with self.assertRaisesRegex(ValueError, 'receipt changed after initial validation'):
+                    assess(*args, workers=1)

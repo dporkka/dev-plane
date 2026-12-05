@@ -14,15 +14,16 @@ import (
 const opaPolicyQuery = "data.devplane.security.allow"
 
 func opaPolicyArgs() []string {
-	return []string{"eval", "--format", "json", "--data", "/input/policy.rego", "--input", "/input/input.json", opaPolicyQuery}
+	return []string{"eval", "--strict-builtin-errors", "--format", "json", "--data", "/input/policy.rego", "--input", "/input/input.json", opaPolicyQuery}
 }
 
 // OPAPolicyPin is selected by a trusted controller, not the scanned project.
 // The policy decision is evidence only; it is not scheduler authorization.
 type OPAPolicyPin struct{ PolicySHA256, InputSHA256 string }
 type OPAPolicyDecision struct {
-	Allow     bool
-	Execution *IsolatedScannerResult
+	Allow          bool
+	Execution      *IsolatedScannerResult
+	DecisionSHA256 string
 }
 
 func parseOPADecision(raw []byte) (bool, error) {
@@ -111,6 +112,5 @@ func (c *HostScannerCatalog) EvaluateOPAPolicy(ctx context.Context, pin OPAPolic
 		return nil, err
 	}
 	measured := sha256.Sum256([]byte("dev-plane/opa-policy-decision/v1\x00" + execution.PolicySHA256 + pin.PolicySHA256 + pin.InputSHA256))
-	execution.PolicySHA256 = hex.EncodeToString(measured[:])
-	return &OPAPolicyDecision{Allow: allow, Execution: execution}, nil
+	return &OPAPolicyDecision{Allow: allow, Execution: execution, DecisionSHA256: hex.EncodeToString(measured[:])}, nil
 }

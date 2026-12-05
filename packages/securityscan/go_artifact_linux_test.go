@@ -25,7 +25,7 @@ func TestGoArtifactDependencyInventory(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if r.ArtifactSHA256 != pin || r.MainModule != "example.invalid/qualification" || len(r.Packages) != 1 || r.Packages[0] != (OSVSBOMPackage{"Go", "golang.org/x/mod", "0.38.0"}) || r.GoVersion == "" {
+	if r.ArtifactSHA256 != pin || r.MainModule != "example.invalid/qualification" || r.MainVersion != "(devel)" || len(r.Packages) != 1 || r.Packages[0] != (OSVSBOMPackage{"Go", "golang.org/x/mod", "0.38.0"}) || r.GoVersion == "" {
 		t.Fatalf("wrong artifact inventory %+v", r)
 	}
 	if _, e = BuildGoDependencySBOM(raw, "0000000000000000000000000000000000000000000000000000000000000000"); e == nil {
@@ -60,5 +60,38 @@ func TestGoArtifactBuildInfoUnsupported(t *testing.T) {
 				t.Fatal("unsupported dependency accepted")
 			}
 		})
+	}
+}
+
+func TestGoMainOnlyInventory(t *testing.T) {
+	info := &debug.BuildInfo{GoVersion: "go1.26.8", Main: debug.Module{Path: "example.invalid/main", Version: "v1.2.3"}}
+	r, e := goDependencyPackages(info)
+	if e != nil || r == nil || len(r) != 0 {
+		t.Fatal("valid empty third-party inventory rejected", e)
+	}
+	if _, e = goDependencyPackages(nil); e == nil {
+		t.Fatal("absent build information accepted")
+	}
+}
+
+func TestGoMainOnlyArtifact(t *testing.T) {
+	path := os.Getenv("DEVPLANE_GO_MAIN_ONLY_FIXTURE")
+	if path == "" {
+		t.Skip("requires offline main-only Go artifact")
+	}
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := sha256.Sum256(raw)
+	r, e := BuildGoDependencySBOM(raw, hex.EncodeToString(h[:]))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if r.MainModule != "example.invalid/mainonly" || r.MainVersion != "(devel)" || len(r.Packages) != 0 || r.GoVersion == "" {
+		t.Fatalf("unexpected main-only inventory: %+v", r)
+	}
+	if _, e = ValidateOSVSBOMVerdict(0, r.SBOM, r.SBOMSHA256, r.Packages, []byte(`{"results":[]}`)); e == nil {
+		t.Fatal("empty third-party inventory yielded clean verdict")
 	}
 }
