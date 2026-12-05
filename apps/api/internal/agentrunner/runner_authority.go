@@ -21,6 +21,8 @@ type approvalAuthorityMetadata struct {
 	AuthorityConsumedAt string `json:"authority_consumed_at,omitempty"`
 }
 
+const privateSourceReadOperation = "private-source-read"
+
 // consumeApprovedAuthority atomically consumes one exact approved capability
 // grant for a run. Approval is single-use: once the metadata compare-and-swap
 // succeeds, subsequent attempts must obtain a new approval.
@@ -29,6 +31,25 @@ type approvalAuthorityMetadata struct {
 // ignored. They are evidence that a human approved something, but not evidence
 // of the exact operation/resource/revision that may execute.
 func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, requested execution.Grant) (bool, error) {
+	// A source grant must never be redeemed by searching for another approval.
+	if requested.Operation == privateSourceReadOperation {
+		return false, nil
+	}
+	return r.consumeAuthority(ctx, runID, "", requested)
+}
+
+// consumeExactApprovedAuthority is an internal storage primitive for a future
+// trusted source broker. The broker must verify a signed run/approval binding,
+// policy, canonical grant identity, issuer, revocation and its deadline before
+// calling it. This method alone does not authenticate a caller or signature.
+func (r *Runner) consumeExactApprovedAuthority(ctx context.Context, runID, approvalID string, requested execution.Grant) (bool, error) {
+	if requested.Operation != privateSourceReadOperation || strings.TrimSpace(approvalID) == "" || strings.TrimSpace(approvalID) != approvalID {
+		return false, nil
+	}
+	return r.consumeAuthority(ctx, runID, approvalID, requested)
+}
+
+func (r *Runner) consumeAuthority(ctx context.Context, runID, exactID string, requested execution.Grant) (bool, error) {
 	if r == nil || r.db == nil || strings.TrimSpace(runID) == "" {
 		return false, nil
 	}
@@ -37,15 +58,20 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 	}
 
 	now := time.Now().UTC()
-	rows, err := r.db.QueryContext(ctx, `
+	query := `
 		SELECT id, metadata, expires_at
 		FROM approvals
 		WHERE agent_run_id = $1
 		  AND approval_type = $2
 		  AND response = 'approved'
-		  AND (expires_at IS NULL OR expires_at > $3)
-		ORDER BY responded_at DESC, created_at DESC
-	`, runID, "capability:"+requested.Operation, now)
+		  AND (expires_at IS NULL OR expires_at > $3)`
+	args := []any{runID, "capability:" + requested.Operation, now}
+	if exactID != "" {
+		query += " AND id = $4 AND expires_at IS NOT NULL"
+		args = append(args, exactID)
+	}
+	query += " ORDER BY responded_at DESC, created_at DESC"
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, fmt.Errorf("load approved authority: %w", err)
 	}
@@ -75,6 +101,9 @@ func (r *Runner) consumeApprovedAuthority(ctx context.Context, runID string, req
 
 	for _, candidate := range candidates {
 		approvalID := candidate.id
+		if exactID != "" && (approvalID != exactID || !candidate.expiry.Valid) {
+			return false, nil
+		}
 		raw := candidate.raw
 
 		var parsed approvalAuthorityMetadata
