@@ -87,26 +87,33 @@ func run() int {
 	}()
 
 	addr := fmt.Sprintf(":%s", cfg.Port)
+	serverErr := make(chan error, 1)
 	go func() {
 		logger.Info("server listening", "addr", addr)
-		if err := srv.Start(addr); err != nil && err != http.ErrServerClosed {
-			logger.Error("server error", "error", err)
-			os.Exit(1)
-		}
+		serverErr <- srv.Start(addr)
 	}()
 
-	<-ctx.Done()
-	logger.Info("shutdown signal received")
+	exitCode := 0
+	select {
+	case <-ctx.Done():
+		logger.Info("shutdown signal received")
+	case err := <-serverErr:
+		if err != nil && err != http.ErrServerClosed {
+			logger.Error("server error", "error", err)
+			exitCode = 1
+		}
+	}
+	stop()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server shutdown error", "error", err)
-		return 1
+		exitCode = 1
 	}
 	<-outboxDone
-	logger.Info("server stopped gracefully")
-	return 0
+	logger.Info("server stopped")
+	return exitCode
 }
 
 // initDB initializes a database connection based on the DATABASE_URL.
