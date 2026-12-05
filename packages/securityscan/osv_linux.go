@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -41,15 +43,19 @@ func osvNPMArgs() []string {
 	return []string{"scan", "source", "--offline", "--offline-vulnerabilities", "--all-packages", "--lockfile", "/input/package-lock.json", "--format", "json"}
 }
 func validOSVIdentity(s string) bool {
-	return s != "" && len(s) <= 512 && utf8.ValidString(s) && strings.TrimSpace(s) == s && !strings.ContainsAny(s, "\x00\r\n\t")
+	return s != "" && len(s) <= 512 && utf8.ValidString(s) && !strings.ContainsRune(s, utf8.RuneError) && strings.TrimSpace(s) == s && !strings.ContainsAny(s, "\x00\r\n\t")
 }
+
+var npmNamePattern = regexp.MustCompile(`^(?:@[a-z0-9._-]+/)?[a-z0-9._-]+$`)
+var npmVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
+
 func osvInventory(expected []OSVPackage) (map[OSVPackage]bool, error) {
 	if len(expected) == 0 || len(expected) > 10000 {
 		return nil, errors.New("invalid expected npm inventory size")
 	}
 	m := make(map[OSVPackage]bool, len(expected))
 	for _, p := range expected {
-		if !validOSVIdentity(p.Name) || !validOSVIdentity(p.Version) || m[p] {
+		if !validOSVIdentity(p.Name) || !validOSVIdentity(p.Version) || !npmNamePattern.MatchString(p.Name) || !npmVersionPattern.MatchString(p.Version) || m[p] {
 			return nil, errors.New("invalid or duplicate expected npm package")
 		}
 		m[p] = true
@@ -80,7 +86,29 @@ func (c *HostScannerCatalog) RunOSVNPM(ctx context.Context, p OSVNPMInput, files
 	if _, err := osvInventory(p.ExpectedPackages); err != nil {
 		return nil, err
 	}
-	expected := append([]OSVPackage(nil), p.ExpectedPackages...)
+	// The scheduler pin must agree with an independent inventory of the
+	// exact copied lockfile, rather than trusting scanner output for coverage.
+	if len(files[0].Data) > maxSnapshotBytes {
+		return nil, errors.New("npm snapshot exceeds limit")
+	}
+	files = []SnapshotFile{{Path: files[0].Path, Data: append([]byte(nil), files[0].Data...)}}
+	sourceDigest, err := SnapshotSHA256(files)
+	if err != nil || sourceDigest != p.SnapshotSHA256 {
+		return nil, errors.New("npm source digest mismatch")
+	}
+	expected, err := deriveFlatNPMInventory(files[0].Data)
+	if err != nil {
+		return nil, err
+	}
+	want, err := osvInventory(p.ExpectedPackages)
+	if err != nil || len(expected) != len(want) {
+		return nil, errors.New("scheduler inventory disagrees with lockfile")
+	}
+	for _, id := range expected {
+		if !want[id] {
+			return nil, errors.New("scheduler inventory disagrees with lockfile")
+		}
+	}
 	if err := validateOSVDatabase(database); err != nil {
 		return nil, err
 	}
@@ -202,11 +230,75 @@ func validateOSVDatabase(raw []byte) error {
 	var total uint64
 	seen := map[string]bool{}
 	for _, f := range z.File {
-		if path.Base(f.Name) != f.Name || !strings.HasSuffix(f.Name, ".json") || !f.Mode().IsRegular() || seen[f.Name] || f.UncompressedSize64 == 0 || f.UncompressedSize64 > 4<<20 || f.UncompressedSize64 > (256<<20)-total {
+		if strings.ContainsAny(f.Name, "\\:\x00\r\n") || path.Base(f.Name) != f.Name || !strings.HasSuffix(f.Name, ".json") || !f.Mode().IsRegular() || seen[f.Name] || f.UncompressedSize64 == 0 || f.UncompressedSize64 > 4<<20 || f.UncompressedSize64 > (256<<20)-total {
 			return errors.New("invalid OSV database member or expansion budget")
 		}
 		seen[f.Name] = true
 		total += f.UncompressedSize64
+		member, err := f.Open()
+		if err != nil {
+			return errors.New("unreadable OSV database member")
+		}
+		data, readErr := io.ReadAll(io.LimitReader(member, int64(f.UncompressedSize64)+1))
+		closeErr := member.Close()
+		if readErr != nil || closeErr != nil || uint64(len(data)) != f.UncompressedSize64 {
+			return errors.New("corrupt OSV database member")
+		}
+		if err = validateOSVJSON(data); err != nil {
+			return errors.New("invalid OSV database JSON")
+		}
+		var record struct {
+			ID       string `json:"id"`
+			Affected []struct {
+				Package  struct{ Ecosystem, Name string } `json:"package"`
+				Versions []string                         `json:"versions"`
+				Ranges   []struct {
+					Type   string              `json:"type"`
+					Events []map[string]string `json:"events"`
+				} `json:"ranges"`
+			} `json:"affected"`
+		}
+		if json.Unmarshal(data, &record) != nil || !validOSVIdentity(record.ID) || record.ID+".json" != f.Name || len(record.Affected) == 0 {
+			return errors.New("invalid OSV database advisory identity")
+		}
+		for _, a := range record.Affected {
+			if a.Package.Ecosystem != "npm" || !npmNamePattern.MatchString(a.Package.Name) || (len(a.Versions) == 0 && len(a.Ranges) == 0) {
+				return errors.New("invalid OSV database ecosystem")
+			}
+			for _, v := range a.Versions {
+				if !npmVersionPattern.MatchString(v) {
+					return errors.New("unsupported OSV explicit version")
+				}
+			}
+			for _, r := range a.Ranges {
+				if r.Type != "SEMVER" || len(r.Events) == 0 {
+					return errors.New("unsupported OSV range")
+				}
+				open := false
+				for _, event := range r.Events {
+					if len(event) != 1 {
+						return errors.New("invalid OSV range event")
+					}
+					for k, v := range event {
+						switch k {
+						case "introduced":
+							if open || (v != "0" && !npmVersionPattern.MatchString(v)) {
+								return errors.New("invalid OSV introduction")
+							}
+							open = true
+						case "fixed", "last_affected", "limit":
+							if !open || !npmVersionPattern.MatchString(v) {
+								return errors.New("invalid OSV range endpoint")
+							}
+							open = false
+						default:
+							return errors.New("unsupported OSV range event")
+						}
+					}
+				}
+			}
+
+		}
 	}
 	return nil
 }
@@ -300,6 +392,36 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 		if d, ok := info["deprecated"]; ok && string(d) != "false" {
 			return nil, errors.New("unsupported OSV deprecated package verdict")
 		}
+		if p, ok := info["purl"]; ok {
+			value := osvString(p)
+			base, query, has := strings.Cut(value, "?")
+			decoded, e := url.PathUnescape(base)
+			if e != nil || decoded != "pkg:npm/"+id.Name+"@"+id.Version || (has && query != "source=PUBLIC_REGISTRY") {
+				return nil, errors.New("OSV package URL identity mismatch")
+			}
+		}
+		if g, ok := pkg["dependency_groups"]; ok {
+			groups, e := osvArray(g)
+			if e != nil {
+				return nil, e
+			}
+			for _, item := range groups {
+				if !validOSVIdentity(osvString(item)) {
+					return nil, errors.New("invalid OSV dependency group")
+				}
+			}
+		}
+		if g, ok := pkg["groups"]; ok {
+			groups, e := osvArray(g)
+			if e != nil {
+				return nil, e
+			}
+			for _, item := range groups {
+				if _, e = osvObject(item, "ids", "aliases", "max_severity", "experimental_analysis"); e != nil {
+					return nil, e
+				}
+			}
+		}
 		delete(want, id)
 		v, ok := pkg["vulnerabilities"]
 		if !ok {
@@ -323,7 +445,51 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 				return nil, errors.New("invalid or duplicate OSV finding")
 			}
 			seen[rule] = true
-			findings = append(findings, Finding{Rule: rule, File: "package-lock.json", Severity: SeverityHigh, Confidence: ConfidenceHigh, Message: "OSV advisory matched " + id.Name + "@" + id.Version})
+			findings = append(findings, Finding{Rule: rule, File: "package-lock.json", Severity: SeverityHigh, Confidence: ConfidenceHigh, PackageName: id.Name, PackageVersion: id.Version, Message: "OSV advisory matched " + id.Name + "@" + id.Version})
+		}
+		if g, ok := pkg["groups"]; ok {
+			groups, e := osvArray(g)
+			if e != nil {
+				return nil, e
+			}
+			grouped := map[string]bool{}
+			for _, item := range groups {
+				m, e := osvObject(item, "ids", "aliases", "max_severity", "experimental_analysis")
+				if e != nil {
+					return nil, e
+				}
+				ids, e := osvArray(m["ids"])
+				if e != nil || len(ids) == 0 {
+					return nil, errors.New("invalid OSV advisory group")
+				}
+				for _, raw := range ids {
+					id := osvString(raw)
+					if !seen[id] || grouped[id] {
+						return nil, errors.New("OSV group advisory mismatch")
+					}
+					grouped[id] = true
+				}
+				if raw, ok := m["aliases"]; ok {
+					aliases, e := osvArray(raw)
+					if e != nil {
+						return nil, e
+					}
+					for _, a := range aliases {
+						if !validOSVIdentity(osvString(a)) {
+							return nil, errors.New("invalid OSV alias")
+						}
+					}
+				}
+				if raw, ok := m["max_severity"]; ok {
+					var severity string
+					if json.Unmarshal(raw, &severity) != nil || string(raw) == "null" {
+						return nil, errors.New("invalid OSV severity metadata")
+					}
+				}
+			}
+			if len(grouped) != len(seen) {
+				return nil, errors.New("incomplete OSV advisory groups")
+			}
 		}
 		if len(vulns) == 0 {
 			if g, has := pkg["groups"]; has && string(g) != "[]" {

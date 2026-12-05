@@ -45,7 +45,8 @@
         "status": "github-signed-release-and-asset-verified",
         "source_commit": "a5c42f5af1040a4479567afdcd46c9d50aaeed61",
         "verification_record_sha256": "7aad81da4cc09a63511e10a35ecffdf484ecf566d51161af0d52ac2db4809207",
-        "execution_fixture": "pending"
+        "execution_fixture": "synthetic npm SBOM generated; expected package confirmed",
+        "executable_sha256": "17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5"
       }
     },
     {
@@ -60,7 +61,8 @@
         "status": "github-signed-release-and-asset-verified",
         "source_commit": "7f47ebe808ea6c8162d3bc630efc237c533c545c",
         "verification_record_sha256": "02b4328ba46dc87e8d4a3070b7269674291add694af5fd22db794f6b7639ad62",
-        "execution_fixture": "pending"
+        "execution_fixture": "exact Syft SBOM consumed; missing offline database rejected",
+        "executable_sha256": "322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b"
       }
     },
     {
@@ -75,7 +77,8 @@
         "status": "github-signed-release-and-asset-verified",
         "source_commit": "859cd19d53aa3ad500ece5640efdc577e6243afb",
         "verification_record_sha256": "69cea61b8b871374d9ac2311ccb443399138719555a16683a3d2236d5b18e26f",
-        "execution_fixture": "pending"
+        "execution_fixture": "local test key exact SBOM verified and tamper rejected; no tlog; exceeds generic executable cap",
+        "executable_sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
       }
     },
     {
