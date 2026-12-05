@@ -393,3 +393,5 @@ caller and tenant/run ownership, verify a signed approval/run/policy/grant
 binding, enforce issuer custody, revocation and the signed deadline through
 redemption and acquisition, and prevent fallback to unbrokered acquisition.
 No trust provisioning or new operational source authority is enabled here.
+
+See [advisory intelligence capability planning](application-factory-intelligence.md).

@@ -44,7 +44,7 @@ func TestCapabilityCatalogMatchesPlanner(t *testing.T) {
 			t.Fatalf("capability %s: expected exactly one planner step, got %d", d.ID, matches)
 		}
 	}
-	if len(seen) != 63 {
+	if len(seen) != 83 {
 		t.Fatal(seen)
 	}
 	ids := map[string]bool{}
