@@ -109,7 +109,7 @@ func TestOSVSBOMRetainedRealReports(t *testing.T) {
 			}
 			for _, f := range r.Findings {
 				key := [3]string{f.PackageName, f.PackageVersion, f.Rule}
-				if !want[key] || f.PackageEcosystem == "" {
+				if !want[key] || f.PackageEcosystem == "" || f.SeverityBasis != "conservative-policy" {
 					t.Fatal("unexpected finding identity", f)
 				}
 				delete(want, key)
@@ -166,4 +166,51 @@ func FuzzOSVSBOMVerdict(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestOSVSBOMStructuralIdentity(t *testing.T) {
+	fixture := func(p OSVSBOMPackage, purl string) map[string]string {
+		return map[string]string{"type": "library", "name": p.Name, "version": p.Version, "purl": purl}
+	}
+	marshal := func(x any) []byte {
+		b, e := json.Marshal(x)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	run := func(expected []OSVSBOMPackage, components []map[string]string, urls []string) error {
+		sbom := marshal(map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": components})
+		h := sha256.Sum256(sbom)
+		rows := []any{}
+		for i, p := range expected {
+			rows = append(rows, map[string]any{"package": map[string]string{"name": p.Name, "version": p.Version, "ecosystem": p.Ecosystem, "purl": urls[i]}})
+		}
+		report := marshal(map[string]any{"results": []any{map[string]any{"source": map[string]string{"path": "/input/fixture.cdx.json", "type": "sbom"}, "packages": rows}}})
+		_, e := ValidateOSVSBOMVerdict(0, sbom, hex.EncodeToString(h[:]), expected, report)
+		return e
+	}
+	p := OSVSBOMPackage{"npm", "ansi-html", "0.0.8"}
+	good := p.purl()
+	for _, bad := range []string{"pkg%3Anpm%2Fansi-html%400.0.8", "pkg:npm/ansi-html%400.0.8"} {
+		t.Run(bad, func(t *testing.T) {
+			if e := run([]OSVSBOMPackage{p}, []map[string]string{fixture(p, bad)}, []string{good}); e == nil {
+				t.Fatal("malformed SBOM PURL accepted")
+			}
+			if e := run([]OSVSBOMPackage{p}, []map[string]string{fixture(p, good)}, []string{bad}); e == nil {
+				t.Fatal("malformed report PURL accepted")
+			}
+		})
+	}
+	scoped := OSVSBOMPackage{"npm", "@scope/pkg", "1.2.3"}
+	if e := run([]OSVSBOMPackage{scoped}, []map[string]string{fixture(scoped, "pkg:npm/%40scope/pkg@1.2.3")}, []string{scoped.purl()}); e != nil {
+		t.Fatal("scoped name encoding rejected", e)
+	}
+	if e := run([]OSVSBOMPackage{scoped}, []map[string]string{fixture(scoped, "pkg:npm/%40scope%2Fpkg@1.2.3")}, []string{scoped.purl()}); e == nil {
+		t.Fatal("encoded namespace delimiter accepted")
+	}
+	a, b := OSVSBOMPackage{"PyPI", "django", "2.2"}, OSVSBOMPackage{"PyPI", "django", "2.2.0"}
+	if e := run([]OSVSBOMPackage{a, b}, []map[string]string{fixture(a, a.purl()), fixture(b, b.purl())}, []string{a.purl(), b.purl()}); e == nil {
+		t.Fatal("equivalent PyPI releases double counted")
+	}
 }

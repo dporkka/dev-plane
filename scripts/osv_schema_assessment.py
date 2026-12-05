@@ -55,27 +55,34 @@ def strict_json(raw):
     return json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=unique_object, parse_constant=bad_constant)
 
 
-def schema_nodes(schema):
-    """Walk only standard Draft 2020-12 subschema locations, not instance data."""
+def schema_locations(schema, location=()):
+    """Yield exact audited paths, including boolean schemas (not annotations)."""
+    if type(schema) is bool:
+        yield location, schema
+        return
     if not isinstance(schema, dict):
         return
-    yield schema
+    yield location, schema
     for key in ("$defs", "properties", "patternProperties", "dependentSchemas"):
-        for child in schema.get(key, {}).values():
-            yield from schema_nodes(child)
+        for name, child in schema.get(key, {}).items():
+            yield from schema_locations(child, location + (key, name))
     for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
-        for child in schema.get(key, []):
-            yield from schema_nodes(child)
+        for index, child in enumerate(schema.get(key, [])):
+            yield from schema_locations(child, location + (key, str(index)))
     for key in ("not", "if", "then", "else", "items", "contains", "additionalProperties", "propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema"):
         if key in schema:
-            yield from schema_nodes(schema[key])
+            yield from schema_locations(schema[key], location + (key,))
+
+
+def schema_nodes(schema):
+    return (node for _, node in schema_locations(schema) if isinstance(node, dict))
 
 
 def check_refs(value):
     # Restrict this diagnostic profile to JSON Pointer references to audited
     # standard schema nodes. Reject embedded resources and alternate dialects.
     nodes = list(schema_nodes(value))
-    audited = {id(node) for node in nodes}
+    audited = {location for location, _ in schema_locations(value)}
     from urllib.parse import unquote
     for node in nodes:
         if node is not value and ("$id" in node or "$schema" in node):
@@ -88,6 +95,7 @@ def check_refs(value):
                 raise ValueError("nonlocal schema reference")
             pointer = unquote(ref[1:], errors="strict")
             target = value
+            location = []
             if pointer:
                 if not pointer.startswith("/"):
                     raise ValueError("non-pointer schema reference unsupported")
@@ -96,6 +104,7 @@ def check_refs(value):
                         if re.search(r"~(?![01])", token):
                             raise ValueError("invalid JSON Pointer escape")
                         token = token.replace("~1", "/").replace("~0", "~")
+                        location.append(token)
                         if isinstance(target, list):
                             if not re.fullmatch(r"0|[1-9][0-9]*", token):
                                 raise ValueError("invalid array index")
@@ -106,7 +115,7 @@ def check_refs(value):
                             raise ValueError("invalid JSON Pointer target")
                 except (KeyError, IndexError, ValueError) as exc:
                     raise ValueError("unresolved schema reference") from exc
-            if id(target) not in audited and type(target) is not bool:
+            if tuple(location) not in audited:
                 raise ValueError("reference outside schema nodes")
 
 
@@ -267,14 +276,17 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
     if set(out.glob("shard-*.json")) - paths:
         raise ValueError("unexpected shard receipts")
     missing = []
+    required = set()
     for start, end in expected:
         path = out / f"shard-{start:06d}-{end:06d}.json"
         if path.exists():
             read_receipt(path, binding, start, end, index[start:end])
+            required.add((start, end))
         else:
             missing.append((archive, schema, out, binding, start, end, index[start:end]))
     if max_shards is not None:
         missing = missing[:max_shards]
+    required.update((args[4], args[5]) for args in missing)
     if workers == 1:
         for args in missing:
             validate_shard(args)
@@ -296,6 +308,8 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
                 work.append(((archive, schema, out, binding, start, end, index[start:end]), receipt))
             for key in counts:
                 counts[key] += receipt["counts"][key]
+        elif (start, end) in required:
+            raise ValueError("required receipt disappeared before aggregation")
     if replay:
         if workers == 1:
             for item in work:
