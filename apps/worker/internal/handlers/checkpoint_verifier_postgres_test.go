@@ -384,7 +384,7 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	if _, err = verifier.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(nextPin[:]), string(intent.ID)); err == nil {
 		t.Fatal("verifier self-provisioned certificate")
 	}
-	crashAddress, crash := startCheckpointCrashChild(t, ctx, u, srv.TLS.Certificates[0], ca)
+	crashAddress, crash := startCheckpointCrashChild(ctx, t, u, srv.TLS.Certificates[0], ca)
 	var listener net.Listener
 	var stopHost context.CancelFunc
 	var hostDone chan error
