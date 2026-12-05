@@ -126,3 +126,20 @@ func TestRunLeaseDatabaseClockPostgres(t *testing.T) {
 		t.Fatal("review-marked lease renewed", err)
 	}
 }
+
+func TestRunLeaseFinalCheckReadsPersistedExpiry(t *testing.T) {
+	db := newRunLeaseTestDB(t)
+	m := NewRunLeaseManager(db, nil)
+	// Simulate a database-stored deadline different from the nominal TTL,
+	// including precision conversion. The persisted deadline is authoritative.
+	err := m.withLockedLeaseClock(context.Background(), "queued", func(ctx context.Context, tx *sql.Tx, now time.Time) error {
+		return m.acquireAt(ctx, tx, "queued", "owner", now.Add(-time.Minute), time.Second)
+	})
+	if !errors.Is(err, ErrRunLeaseUnavailable) {
+		t.Fatalf("expired stored deadline accepted: %v", err)
+	}
+	var token sql.NullString
+	if err = db.QueryRow("SELECT execution_lease_token FROM agent_runs WHERE id='queued'").Scan(&token); err != nil || token.Valid {
+		t.Fatal("expired claim committed", token, err)
+	}
+}
