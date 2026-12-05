@@ -138,6 +138,8 @@ type Tag struct {
 }
 
 // BuildSpec constructs the complete OpenAPI specification.
+const wireCanceledStatus = "cancelled" //nolint:misspell // Existing public wire status.
+
 func BuildSpec() *Spec {
 	spec := &Spec{
 		OpenAPI: openAPIVersion,
@@ -247,7 +249,7 @@ func buildComponents() Components {
 					"source_id":             {Type: "string", Nullable: true},
 					"title":                 {Type: "string"},
 					"description":           {Type: "string", Nullable: true},
-					"status":                {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", "cancelled"}},
+					"status":                {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", wireCanceledStatus}},
 					"priority":              {Type: "string", Enum: []interface{}{"low", "medium", "high", "urgent"}},
 					"risk_level":            {Type: "string", Enum: []interface{}{"low", "medium", "high", "critical"}},
 					"target_branch":         {Type: "string"},
@@ -296,7 +298,7 @@ func buildComponents() Components {
 					"agent_role":        {Type: "string", Enum: []interface{}{"planner", "implementer", "reviewer", "test_runner", "security_reviewer", "docs_writer", "release_manager"}},
 					"model":             {Type: "string", Nullable: true},
 					"provider":          {Type: "string", Nullable: true},
-					"status":            {Type: "string", Enum: []interface{}{"pending", "queued", "running", "paused", "completed", "failed", "cancelled"}},
+					"status":            {Type: "string", Enum: []interface{}{"pending", "queued", "running", "paused", "completed", "failed", wireCanceledStatus}},
 					"started_at":        {Type: "string", Format: "date-time", Nullable: true},
 					"completed_at":      {Type: "string", Format: "date-time", Nullable: true},
 					"prompt_tokens":     {Type: "integer"},
@@ -463,6 +465,29 @@ func buildComponents() Components {
 					"deleted_at":         {Type: "string", Format: "date-time", Nullable: true},
 				},
 			},
+			"ModelUsageReport": {
+				Type:     "object",
+				Required: []string{"from", "until", "source", "rows"},
+				Properties: map[string]*Schema{
+					"from":   {Type: "string", Format: "date-time"},
+					"until":  {Type: "string", Format: "date-time"},
+					"source": {Type: "string", Enum: []interface{}{"recorded_legacy"}},
+					"rows":   {Type: "array", Items: &Schema{Ref: "#/components/schemas/ModelUsageRow"}},
+				},
+			},
+			"ModelUsageRow": {
+				Type:     "object",
+				Required: []string{"provider", "model", "calls", "input_tokens", "output_tokens", "total_tokens", "recorded_cost_usd"},
+				Properties: map[string]*Schema{
+					"provider":          {Type: "string"},
+					"model":             {Type: "string"},
+					"calls":             {Type: "integer", Format: "int64"},
+					"input_tokens":      {Type: "integer", Format: "int64"},
+					"output_tokens":     {Type: "integer", Format: "int64"},
+					"total_tokens":      {Type: "integer", Format: "int64"},
+					"recorded_cost_usd": {Type: "number", Description: "Historical recorded amount, not verified provider invoice cost."},
+				},
+			},
 			"DashboardData": {
 				Type: "object",
 				Properties: map[string]*Schema{
@@ -509,7 +534,7 @@ func buildComponents() Components {
 					"description": {Type: "string"},
 					"priority":    {Type: "string", Enum: []interface{}{"low", "medium", "high", "urgent"}},
 					"risk_level":  {Type: "string", Enum: []interface{}{"low", "medium", "high", "critical"}},
-					"status":      {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", "cancelled"}},
+					"status":      {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", wireCanceledStatus}},
 				},
 			},
 			"CreateProjectRequest": {
@@ -1384,8 +1409,8 @@ func buildPaths() map[string]PathItem {
 				{Name: "id", In: "path", Required: true, Schema: &Schema{Type: "string"}},
 			},
 			Responses: map[string]Response{
-				"200": {Description: "Task cancelled"},
-				"400": {Description: "Task cannot be cancelled"},
+				"200": {Description: "Task canceled"},
+				"400": {Description: "Task cannot be canceled"},
 			},
 		},
 	}
@@ -1564,6 +1589,29 @@ func buildPaths() map[string]PathItem {
 				"200": {Description: "Dashboard data", Content: map[string]MediaType{
 					"application/json": {Schema: &Schema{Ref: "#/components/schemas/DashboardData"}},
 				}},
+			},
+		},
+	}
+
+	paths["/api/v1/organizations/{orgID}/model-usage"] = PathItem{
+		Get: &Operation{
+			Tags:        []string{"Dashboard"},
+			Summary:     "Get historical model usage (organization admin or owner)",
+			Description: "Half-open UTC interval; both timestamps or neither. Defaults to trailing 30 days; maximum 366 days. Historical recorded usage is not provider-verified settlement.",
+			OperationID: "getModelUsage",
+			Security:    []SecurityRequirement{{"bearerAuth": {}}},
+			Parameters: []Parameter{
+				{Name: "orgID", In: "path", Required: true, Schema: &Schema{Type: "string"}},
+				{Name: "from", In: "query", Schema: &Schema{Type: "string", Format: "date-time"}},
+				{Name: "until", In: "query", Schema: &Schema{Type: "string", Format: "date-time"}},
+			},
+			Responses: map[string]Response{
+				"200": {Description: "Historical model usage", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/ModelUsageReport"}}}},
+				"400": {Description: "Invalid reporting window"},
+				"401": {Description: "Unauthenticated"},
+				"403": {Description: "Admin access required"},
+				"404": {Description: "Organization not found"},
+				"503": {Description: "Usage ledger unavailable"},
 			},
 		},
 	}
@@ -1797,7 +1845,7 @@ func buildPaths() map[string]PathItem {
 		Post: &Operation{
 			Tags:        []string{"Agent Runs"},
 			Summary:     "Retry a failed agent run",
-			Description: "Creates a new queued run from a failed or cancelled run.",
+			Description: "Creates a new queued run from a failed or canceled run.",
 			OperationID: "retryRun",
 			Security:    []SecurityRequirement{{"bearerAuth": {}}},
 			Parameters: []Parameter{
@@ -1840,7 +1888,7 @@ func buildPaths() map[string]PathItem {
 				{Name: "id", In: "path", Required: true, Description: "Run ID", Schema: &Schema{Type: "string"}},
 			},
 			Responses: map[string]Response{
-				"200": {Description: "Agent run cancelled", Content: map[string]MediaType{
+				"200": {Description: "Agent run canceled", Content: map[string]MediaType{
 					"application/json": {Schema: &Schema{Type: "object", Properties: map[string]*Schema{
 						"status": {Type: "string"},
 						"id":     {Type: "string"},
