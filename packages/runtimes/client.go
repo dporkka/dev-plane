@@ -90,7 +90,7 @@ func (p *RemoteProvider) CreateWorkspace(ctx context.Context, req CreateRequest)
 	if err != nil {
 		return nil, fmt.Errorf("create workspace request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusCreated {
 		return nil, p.readError(resp)
@@ -115,7 +115,7 @@ func (p *RemoteProvider) DestroyWorkspace(ctx context.Context, sessionID string)
 	if err != nil {
 		return fmt.Errorf("destroy workspace request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return p.readError(resp)
@@ -141,7 +141,7 @@ func (p *RemoteProvider) ExecuteCommand(ctx context.Context, sessionID string, c
 	if err != nil {
 		return nil, fmt.Errorf("execute command request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, p.readError(resp)
@@ -166,7 +166,7 @@ func (p *RemoteProvider) ReadFile(ctx context.Context, sessionID, filePath strin
 	if err != nil {
 		return nil, fmt.Errorf("read file request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrSessionNotFound
@@ -191,7 +191,7 @@ func (p *RemoteProvider) WriteFile(ctx context.Context, sessionID, filePath stri
 	if err != nil {
 		return fmt.Errorf("write file request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrSessionNotFound
@@ -214,7 +214,7 @@ func (p *RemoteProvider) ApplyPatch(ctx context.Context, sessionID, patch string
 	if err != nil {
 		return fmt.Errorf("apply patch request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrSessionNotFound
@@ -237,7 +237,7 @@ func (p *RemoteProvider) Snapshot(ctx context.Context, sessionID string) (*Snaps
 	if err != nil {
 		return nil, fmt.Errorf("snapshot request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrSessionNotFound
@@ -271,7 +271,7 @@ func (p *RemoteProvider) Restore(ctx context.Context, sessionID string, snap *Sn
 	if err != nil {
 		return fmt.Errorf("restore request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrSessionNotFound
@@ -294,7 +294,7 @@ func (p *RemoteProvider) GetStatus(ctx context.Context, sessionID string) (*Sess
 	if err != nil {
 		return nil, fmt.Errorf("status request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrSessionNotFound
@@ -324,24 +324,24 @@ func (p *RemoteProvider) StreamLogs(ctx context.Context, sessionID string) (<-ch
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := p.do(req)
+	resp, err := p.do(req) //nolint:bodyclose // Stream goroutine owns and closes the response body.
 	if err != nil {
 		return nil, fmt.Errorf("stream logs request: %w", err)
 	}
 
 	if resp.StatusCode == http.StatusNotFound {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, ErrSessionNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		return nil, p.readError(resp)
 	}
 
 	out := make(chan LogLine)
 	go func() {
 		defer close(out)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		reader := bufio.NewReader(resp.Body)
 		for {

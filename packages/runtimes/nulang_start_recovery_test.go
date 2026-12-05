@@ -67,7 +67,7 @@ func TestNulangDurableCancellationFailureIsNotHidden(t *testing.T) {
 			cancel()
 			json.NewEncoder(w).Encode(nulangExecJob{JobID: "job-1", RequestID: start.RequestID, State: nulangExecJobRunning})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/cancel"):
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		default:
 			http.NotFound(w, r)
 		}

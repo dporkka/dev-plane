@@ -52,7 +52,7 @@ func NewNulangCloudProvider(baseURL, internalToken string) *NulangCloudProvider 
 		internalToken:  internalToken,
 		seeder:         localGitNulangSeeder{},
 	}
-	provider.RemoteProvider.client = provider.wrapHTTPClient(&http.Client{Timeout: 120 * time.Second})
+	provider.client = provider.wrapHTTPClient(&http.Client{Timeout: 120 * time.Second})
 	return provider
 }
 
@@ -60,7 +60,7 @@ func (p *NulangCloudProvider) WithHTTPClient(client *http.Client) *NulangCloudPr
 	if client == nil {
 		client = &http.Client{Timeout: 120 * time.Second}
 	}
-	p.RemoteProvider.client = p.wrapHTTPClient(client)
+	p.client = p.wrapHTTPClient(client)
 	return p
 }
 
@@ -97,7 +97,7 @@ func (t *nulangAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	clone := req.Clone(req.Context())
 	clone.Header = req.Header.Clone()
 	if strings.TrimSpace(t.token) == "" {
-		return nil, errors.New("Nulang runtime requires internal authentication")
+		return nil, errors.New("nulang runtime requires internal authentication")
 	}
 	clone.Header.Set("X-Internal-Auth-Token", t.token)
 	// Tenant context comes from the trusted provider instance, not the request.
@@ -411,7 +411,7 @@ func (p *NulangCloudProvider) Snapshot(ctx context.Context, sessionID string) (*
 
 func (p *NulangCloudProvider) Restore(ctx context.Context, sessionID string, snap *Snapshot) error {
 	if snap == nil || strings.TrimSpace(snap.ID) == "" {
-		return errors.New("Nulang restore requires a checkpoint id")
+		return errors.New("nulang restore requires a checkpoint id")
 	}
 	path := "/workspaces/" + url.PathEscape(sessionID) + "/checkpoints/" + url.PathEscape(snap.ID) + "/restore"
 	var response nulangCheckpointOperationResponse
@@ -447,7 +447,7 @@ func (p *NulangCloudProvider) doJSON(ctx context.Context, method, path string, b
 		}
 		reader = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, p.RemoteProvider.baseURL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, p.baseURL+path, reader)
 	if err != nil {
 		return err
 	}
@@ -462,16 +462,16 @@ func (p *NulangCloudProvider) doJSON(ctx context.Context, method, path string, b
 	if method == http.MethodPost && strings.HasSuffix(path, "/exec/jobs") {
 		req.GetBody = nil
 	}
-	resp, err := p.RemoteProvider.do(req)
+	resp, err := p.do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return fmt.Errorf("%w: %s", ErrSessionNotFound, path)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return p.RemoteProvider.readError(resp)
+		return p.readError(resp)
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
@@ -536,7 +536,7 @@ func (localGitNulangSeeder) Seed(ctx context.Context, provider *NulangCloudProvi
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tempDir)
+	defer func() { _ = os.RemoveAll(tempDir) }()
 
 	repoDir := filepath.Join(tempDir, "repo")
 	clone := exec.CommandContext(ctx, "git", "clone", req.CloneURL, repoDir)
@@ -574,7 +574,7 @@ func (localGitNulangSeeder) Seed(ctx context.Context, provider *NulangCloudProvi
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	if err := provider.writeFileChunks(ctx, workspaceID, ".seed/repository.tar", archive); err != nil {
 		return fmt.Errorf("upload repository seed: %w", err)
 	}

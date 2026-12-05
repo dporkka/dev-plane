@@ -101,7 +101,10 @@ func TestStartHealthServer_Shutdown(t *testing.T) {
 	// After shutdown the server should not be reachable.
 	client := &http.Client{Timeout: 1 * time.Second}
 	url := fmt.Sprintf("http://%s/health", addr)
-	_, err := client.Get(url)
+	resp, err := client.Get(url)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	if err == nil {
 		t.Fatal("expected error after shutdown")
 	}

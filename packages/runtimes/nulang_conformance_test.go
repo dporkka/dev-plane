@@ -30,7 +30,6 @@ type fakeWorkspaceAuthority struct {
 	created          bool
 	lostAckDelivered bool
 	destroyed        bool
-	patched          bool
 	restored         bool
 }
 

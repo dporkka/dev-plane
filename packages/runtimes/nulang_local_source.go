@@ -34,7 +34,7 @@ func (s *LocalCheckoutNulangSeeder) Seed(ctx context.Context, provider *NulangCl
 		return errors.New("local checkout Nulang seeder is required")
 	}
 	if provider == nil {
-		return errors.New("Nulang provider is required")
+		return errors.New("nulang provider is required")
 	}
 
 	repoDir, expectedHead, cleanup, err := prepareNulangLocalCheckout(ctx, s.sourceDir, s.expectedHead, req.CloneURL)
@@ -52,7 +52,7 @@ func (s *LocalCheckoutNulangSeeder) Seed(ctx context.Context, provider *NulangCl
 		_ = os.Remove(archivePath)
 		return fmt.Errorf("close local source archive placeholder: %w", err)
 	}
-	defer os.Remove(archivePath)
+	defer func() { _ = os.Remove(archivePath) }()
 
 	if err := createRepositoryTar(repoDir, archivePath); err != nil {
 		return fmt.Errorf("archive local source checkout: %w", err)
@@ -61,7 +61,7 @@ func (s *LocalCheckoutNulangSeeder) Seed(ctx context.Context, provider *NulangCl
 	if err != nil {
 		return fmt.Errorf("open local source archive: %w", err)
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 
 	if err := provider.writeFileChunks(ctx, workspaceID, ".seed/repository.tar", archive); err != nil {
 		return fmt.Errorf("upload local repository seed: %w", err)

@@ -47,7 +47,7 @@ func (e *Engine) GetModelUsage(ctx context.Context, orgID string, from, until ti
 	if err != nil {
 		return nil, fmt.Errorf("query model usage: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := make([]ModelUsage, 0)
 	for rows.Next() {
 		var m ModelUsage

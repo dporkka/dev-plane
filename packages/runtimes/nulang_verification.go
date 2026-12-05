@@ -24,8 +24,8 @@ const (
 // ErrNulangStartOutcomeUnknown means the command may have been accepted remotely.
 // Do not replay or assume it stopped. A server-side read-only lookup by request
 // identity is required to reconcile a lost start acknowledgement.
-var ErrNulangStartOutcomeUnknown = errors.New("Nulang durable start outcome unknown")
-var ErrNulangCancellationUnconfirmed = errors.New("Nulang durable cancellation unconfirmed")
+var ErrNulangStartOutcomeUnknown = errors.New("nulang durable start outcome unknown")
+var ErrNulangCancellationUnconfirmed = errors.New("nulang durable cancellation unconfirmed")
 
 // NulangVerificationProvider is the verifier-facing Nulang runtime adapter.
 // It preserves unary execution for short commands and uses Nulang Cloud's
@@ -41,24 +41,24 @@ type NulangVerificationProvider struct {
 // authority so separate verification sessions cannot change one another.
 func NewNulangVerificationProvider(base *NulangCloudProvider, tenant string) (*NulangVerificationProvider, error) {
 	if base == nil || base.RemoteProvider == nil {
-		return nil, errors.New("Nulang verification provider requires a base provider")
+		return nil, errors.New("nulang verification provider requires a base provider")
 	}
 	tenant = strings.TrimSpace(tenant)
 	if tenant == "" {
-		return nil, errors.New("Nulang verification provider requires an explicit tenant")
+		return nil, errors.New("nulang verification provider requires an explicit tenant")
 	}
 	if base.tenant != "" {
-		return nil, errors.New("Nulang verification provider requires an unbound base provider")
+		return nil, errors.New("nulang verification provider requires an unbound base provider")
 	}
-	if base.RemoteProvider.client == nil {
-		return nil, errors.New("Nulang verification provider requires an HTTP client")
+	if base.client == nil {
+		return nil, errors.New("nulang verification provider requires an HTTP client")
 	}
 
 	bound := *base
 	remote := *base.RemoteProvider
 	bound.RemoteProvider = &remote
 	bound.tenant = tenant
-	bound.RemoteProvider.client = bound.wrapHTTPClient(base.RemoteProvider.client)
+	bound.client = bound.wrapHTTPClient(base.client)
 
 	return &NulangVerificationProvider{
 		NulangCloudProvider: &bound,
@@ -74,7 +74,7 @@ const (
 	nulangExecJobRunning     nulangExecJobState = "running"
 	nulangExecJobSucceeded   nulangExecJobState = "succeeded"
 	nulangExecJobFailed      nulangExecJobState = "failed"
-	nulangExecJobCancelled   nulangExecJobState = "cancelled"
+	nulangExecJobCancelled   nulangExecJobState = "cancelled" //nolint:misspell // Cloud durable job wire state.
 	nulangExecJobTimedOut    nulangExecJobState = "timed_out"
 	nulangExecJobInterrupted nulangExecJobState = "interrupted"
 )
@@ -245,7 +245,7 @@ func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, 
 	case nulangExecJobTimedOut:
 		return nil, fmt.Errorf("%w after %s", ErrCommandTimeout, timeout)
 	case nulangExecJobCancelled:
-		return nil, errors.New("durable Nulang exec was cancelled")
+		return nil, errors.New("durable Nulang exec was canceled")
 	case nulangExecJobInterrupted:
 		return nil, errors.New("durable Nulang exec was interrupted by runtime restart")
 	default:

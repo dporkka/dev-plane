@@ -222,7 +222,7 @@ func (r *Runner) recordModelUsage(ctx context.Context, run *models.AgentRun, tas
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// Bind the usage to the actual run/task pair, and roll back the row if
 	// its run projection cannot be updated. No additional accounting event.
 	updated, err := tx.ExecContext(ctx, `
