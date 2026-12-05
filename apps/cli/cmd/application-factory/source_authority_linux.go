@@ -15,8 +15,29 @@ import (
 
 // No caller-selected trust path, environment override or fallback. Provisioning
 // requires a privileged operator outside the agent's OS security boundary.
+func sourceControlAncestors(filename string) ([]string, error) {
+	if !filepath.IsAbs(filename) || filepath.Clean(filename) != filename || filename == "/" {
+		return nil, fmt.Errorf("invalid source control path")
+	}
+	var ancestors []string
+	for parent := filepath.Dir(filename); ; parent = filepath.Dir(parent) {
+		ancestors = append(ancestors, parent)
+		if parent == "/" {
+			break
+		}
+	}
+	return ancestors, nil
+}
+
 func readSourceControlFile(filename string, limit int64) ([]byte, error) {
-	for _, name := range []string{"/", "/etc", filepath.Dir(sourceAuthorityPath)} {
+	ancestors, err := sourceControlAncestors(filename)
+	if err != nil {
+		return nil, err
+	}
+	// Walk from the root down, rejecting symlinks and untrusted directories
+	// before inspecting a descendant. Production paths remain fixed constants.
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		name := ancestors[i]
 		info, err := os.Lstat(name)
 		if err != nil || !info.IsDir() || !rootControlled(info) {
 			return nil, fmt.Errorf("trusted source authority directory unavailable or unsafe")
