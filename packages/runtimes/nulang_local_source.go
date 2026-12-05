@@ -137,7 +137,7 @@ func prepareNulangLocalCheckout(ctx context.Context, sourceDir, expectedHead, pr
 	}()
 
 	repoDir = filepath.Join(stagingDir, "repo")
-	clone := exec.CommandContext(ctx, "git", "clone", "--local", "--no-hardlinks", absoluteSource, repoDir)
+	clone := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "clone", "--config", "core.fsmonitor=false", "--local", "--no-hardlinks", absoluteSource, repoDir)
 	if output, cloneErr := clone.CombinedOutput(); cloneErr != nil {
 		return "", "", nil, fmt.Errorf("clone local source checkout: %w (output: %s)", cloneErr, strings.TrimSpace(string(output)))
 	}
