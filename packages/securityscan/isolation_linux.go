@@ -84,12 +84,15 @@ func SnapshotSHA256(files []SnapshotFile) (string, error) {
 // This primitive supports static scanners only; no host /usr, home or sockets.
 // It does not itself authorize callers or implement resource leases/cgroups.
 type isolatedScannerPolicy struct {
-	ExecutablePath   string
-	ExecutableSHA256 string
-	SnapshotSHA256   string
-	Args             []string
-	Timeout          time.Duration
-	Admitted         bool
+	ExecutablePath       string
+	ExecutableSHA256     string
+	SnapshotSHA256       string
+	Args                 []string
+	Timeout              time.Duration
+	Admitted             bool
+	OSVNPMDatabase       []byte
+	OSVNPMDatabaseSHA256 string
+	AllowOSVNPMFindings  bool
 }
 type IsolatedScannerResult struct {
 	Report           []byte
@@ -97,6 +100,7 @@ type IsolatedScannerResult struct {
 	ExecutableSHA256 string
 	SnapshotSHA256   string
 	PolicySHA256     string
+	DatabaseSHA256   string
 }
 
 func runIsolatedScanner(ctx context.Context, p isolatedScannerPolicy, files []SnapshotFile) (result *IsolatedScannerResult, scanErr error) {
@@ -205,6 +209,28 @@ func runIsolatedScanner(ctx context.Context, p isolatedScannerPolicy, files []Sn
 	}
 	inside := "/tool/" + name
 	args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp", "--setenv", "LANG", "C", "--proc", "/proc", "--dev", "/dev", "--size", "67108864", "--tmpfs", "/tmp", "--dir", "/tool", "--ro-bind", exe, inside, "--ro-bind", input, "/input", "--chdir", "/input", "--remount-ro", "/", "--", inside}
+	databaseDigest := ""
+	if p.OSVNPMDatabaseSHA256 != "" || len(p.OSVNPMDatabase) != 0 {
+		if !p.AllowOSVNPMFindings || !validSHA256(p.OSVNPMDatabaseSHA256) || len(p.OSVNPMDatabase) == 0 || len(p.OSVNPMDatabase) > maxSnapshotBytes {
+			return nil, errors.New("invalid OSV database pin or size")
+		}
+		db := append([]byte(nil), p.OSVNPMDatabase...)
+		h := sha256.Sum256(db)
+		databaseDigest = hex.EncodeToString(h[:])
+		if databaseDigest != p.OSVNPMDatabaseSHA256 {
+			return nil, errors.New("OSV database digest mismatch")
+		}
+		dbdir := filepath.Join(dir, "database")
+		dbfile := filepath.Join(dbdir, "osv-scalibr", "npm", "all.zip")
+		if err = os.MkdirAll(filepath.Dir(dbfile), 0700); err != nil {
+			return nil, err
+		}
+		if err = os.WriteFile(dbfile, db, 0400); err != nil {
+			return nil, err
+		}
+		// Add only this fixed, independently pinned database mount, never a host path supplied by a scan request.
+		args = append(append(append([]string(nil), args[:len(args)-4]...), "--setenv", "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY", "/database", "--ro-bind", dbdir, "/database"), args[len(args)-4:]...)
+	}
 	args = append(args, p.Args...)
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	cmd.WaitDelay = time.Second
@@ -216,13 +242,18 @@ func runIsolatedScanner(ctx context.Context, p isolatedScannerPolicy, files []Sn
 	}
 	// Nonzero exits are deliberately not qualified by this generic backend.
 	// Tool-specific adapters must normalize findings within their trusted policy.
+	exit := 0
 	if err != nil {
-		return nil, fmt.Errorf("isolated scanner failed: %w", err)
+		var exited *exec.ExitError
+		if !p.AllowOSVNPMFindings || databaseDigest == "" || !errors.As(err, &exited) || exited.ExitCode() != 1 {
+			return nil, fmt.Errorf("isolated scanner failed: %w", err)
+		}
+		exit = 1
 	}
 	if len(report) == 0 {
 		return nil, errors.New("isolated scanner returned no report")
 	}
-	return &IsolatedScannerResult{Report: report, ExitCode: 0, ExecutableSHA256: exeDigest, SnapshotSHA256: digest}, nil
+	return &IsolatedScannerResult{Report: report, ExitCode: exit, ExecutableSHA256: exeDigest, SnapshotSHA256: digest, DatabaseSHA256: databaseDigest}, nil
 }
 
 // HostScannerEntry is a reviewed entry supplied by the host controller. The
@@ -282,6 +313,9 @@ func NewHostScannerCatalog(entries []HostScannerEntry) (*HostScannerCatalog, err
 func (c *HostScannerCatalog) Run(ctx context.Context, name, expectedSnapshot string, files []SnapshotFile) (*IsolatedScannerResult, error) {
 	if c == nil {
 		return nil, errors.New("no host scanner catalog")
+	}
+	if name == "osv-scanner" {
+		return nil, errors.New("OSV requires its offline verdict adapter")
 	}
 	e, ok := c.entries[name]
 	if !ok {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ func TestSecurityAttestorBindsMeasuredHostAndCurrentLease(t *testing.T) {
 			}
 			if tc == "public stale clock" {
 				r, m, e := a.AttestSecurityScan(ctx, q, host, p, now)
-				if e == nil || r.Signature != "" || len(m) != 0 {
+				if e == nil || e.Error() != "invalid lease or freshness policy" || host.calls != 0 || ci.called != 0 || r.Signature != "" || len(m) != 0 {
 					t.Fatal("caller timestamp bypassed host clock")
 				}
 				return
@@ -100,6 +101,23 @@ func TestSecurityAttestorBindsMeasuredHostAndCurrentLease(t *testing.T) {
 			if tc != "valid" {
 				if e == nil || receipt.Signature != "" || len(actual) != 0 {
 					t.Fatal("untrusted observation attested")
+				}
+				switch tc {
+				case "expiry during observation", "freshness during observation", "clock moves backward":
+					if clockCalls != 2 || host.calls != 1 || ci.called != 1 || e.Error() != "lease or evidence expired during attestation" {
+						t.Fatalf("wrong signing checkpoint: %d %v", clockCalls, e)
+					}
+				case "expiry before return", "freshness before return", "rollback before return":
+					if clockCalls != 3 || host.calls != 1 || ci.called != 1 || e.Error() != "lease or evidence expired before receipt return" {
+						t.Fatalf("wrong return checkpoint: %d %v", clockCalls, e)
+					}
+				case "canceled at signing", "canceled at return":
+					if !errors.Is(e, context.Canceled) || host.calls != 1 || ci.called != 1 {
+						t.Fatalf("wrong cancellation checkpoint: %v", e)
+					}
+					if (tc == "canceled at signing" && clockCalls != 2) || (tc == "canceled at return" && clockCalls != 3) {
+						t.Fatal("wrong cancellation clock sample")
+					}
 				}
 				return
 			}
