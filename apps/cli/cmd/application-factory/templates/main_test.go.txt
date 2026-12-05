@@ -1,0 +1,18 @@
+package main
+
+import (
+ "net/http"
+ "net/http/httptest"
+ "testing"
+)
+
+func TestHealth(t *testing.T){
+ w:=httptest.NewRecorder()
+ handler().ServeHTTP(w,httptest.NewRequest(http.MethodGet,"/healthz",nil))
+ if w.Code!=200 || w.Body.String()!="{\"status\":\"ok\"}\n"{t.Fatalf("unexpected response: %d %s",w.Code,w.Body.String())}
+}
+func TestUnknownRoute(t *testing.T){
+ w:=httptest.NewRecorder()
+ handler().ServeHTTP(w,httptest.NewRequest(http.MethodGet,"/unknown",nil))
+ if w.Code!=404{t.Fatal(w.Code)}
+}

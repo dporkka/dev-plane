@@ -49,11 +49,11 @@ func (m *RunLeaseManager) CheckSchema(ctx context.Context) error {
 
 // Acquire is a single atomic, status-fenced ownership claim. Expired leases are
 // not stealable: their prior owner may still be executing non-idempotent work.
-func (m *RunLeaseManager) Acquire(ctx context.Context, runID, token string, now time.Time, ttl time.Duration) error {
+func (m *RunLeaseManager) acquireAt(ctx context.Context, q leaseQuery, runID, token string, now time.Time, ttl time.Duration) error {
 	if m == nil || m.db == nil || runID == "" || token == "" || ttl <= 0 {
 		return errors.New("invalid run lease claim")
 	}
-	result, err := m.db.ExecContext(ctx, `
+	result, err := q.ExecContext(ctx, `
         UPDATE agent_runs
         SET execution_lease_token=$1, execution_lease_expires_at=$2,
             execution_heartbeat_at=$3, recovery_review_required_at=NULL
@@ -75,11 +75,11 @@ func (m *RunLeaseManager) Acquire(ctx context.Context, runID, token string, now 
 
 // Renew fences both ownership and expiration. An expired token cannot revive
 // itself. A running executor must stop if renewal fails or loses ownership.
-func (m *RunLeaseManager) Renew(ctx context.Context, runID, token string, now time.Time, ttl time.Duration) error {
+func (m *RunLeaseManager) renewAt(ctx context.Context, q leaseQuery, runID, token string, now time.Time, ttl time.Duration) error {
 	if m == nil || m.db == nil || runID == "" || token == "" || ttl <= 0 {
 		return errors.New("invalid run lease renewal")
 	}
-	result, err := m.db.ExecContext(ctx, `
+	result, err := q.ExecContext(ctx, `
         UPDATE agent_runs
         SET execution_heartbeat_at=$1, execution_lease_expires_at=$2
         WHERE id=$3 AND execution_lease_token=$4
@@ -99,7 +99,7 @@ func (m *RunLeaseManager) Renew(ctx context.Context, runID, token string, now ti
 		// heartbeat was in flight. Confirm the token and unexpired lease
 		// rather than canceling a successfully suspended or finished run.
 		var status string
-		probeErr := m.db.QueryRowContext(ctx, `
+		probeErr := q.QueryRowContext(ctx, `
 			SELECT status FROM agent_runs
 			WHERE id=$1 AND execution_lease_token=$2
 			  AND execution_lease_expires_at > $3
@@ -138,14 +138,14 @@ func (m *RunLeaseManager) Release(ctx context.Context, runID, token string) erro
 // FlagExpired is an idempotent, bounded, non-destructive reconciliation pass.
 // Expiration means "needs review", *not* "the prior worker is dead".
 // Only opted-in runs with a non-null token are considered.
-func (m *RunLeaseManager) FlagExpired(ctx context.Context, now time.Time, limit int) ([]string, error) {
+func (m *RunLeaseManager) flagExpiredAt(ctx context.Context, q leaseQuery, now time.Time, limit int) ([]string, error) {
 	if m == nil || m.db == nil {
 		return nil, errors.New("run lease database unavailable")
 	}
 	if limit <= 0 || limit > 100 {
 		return nil, errors.New("invalid expired-run sweep limit")
 	}
-	rows, err := m.db.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, `
         UPDATE agent_runs
         SET recovery_review_required_at=$1
         WHERE id IN (
@@ -186,8 +186,11 @@ func (m *RunLeaseManager) Execute(ctx context.Context, runID string, execute fun
 		return errors.New("run executor not configured")
 	}
 	token := uuid.NewString()
-	if err := m.Acquire(ctx, runID, token, time.Now().UTC(), m.ttl); err != nil {
-		return err
+	if err := m.Acquire(ctx, runID, token, m.ttl); err != nil {
+		// An unsuccessful or ambiguous acquisition is not proof of ownership.
+		// Preserve the underlying error, but prevent the subscriber from
+		// releasing an admission that may belong to another worker.
+		return errors.Join(ErrRunLeaseUnavailable, err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -201,7 +204,7 @@ func (m *RunLeaseManager) Execute(ctx context.Context, runID string, execute fun
 				return
 			case <-ticker.C:
 				renewCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-				err := m.Renew(renewCtx, runID, token, time.Now().UTC(), m.ttl)
+				err := m.Renew(renewCtx, runID, token, m.ttl)
 				stop()
 				if errors.Is(err, errRunLeaseFinished) {
 					done <- nil
@@ -242,7 +245,7 @@ func (m *RunLeaseManager) RunReviewSweep(ctx context.Context, interval time.Dura
 			return
 		case <-ticker.C:
 			scanCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			ids, err := m.FlagExpired(scanCtx, time.Now().UTC(), 50)
+			ids, err := m.FlagExpired(scanCtx, 50)
 			cancel()
 			if err != nil {
 				m.logger.Error("run liveness reconciliation failed", "error", err)

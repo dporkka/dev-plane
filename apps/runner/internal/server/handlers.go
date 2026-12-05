@@ -102,7 +102,9 @@ func (h *Handler) readFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		h.logger.Debug("file response write failed", "error", err)
+	}
 }
 
 func (h *Handler) writeFile(w http.ResponseWriter, r *http.Request) {
@@ -214,13 +216,17 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 
 	lines, err := h.provider.StreamLogs(r.Context(), sessionID)
 	if err != nil {
-		if err == runtimes.ErrSessionNotFound {
+		if errors.Is(err, runtimes.ErrSessionNotFound) {
 			respondError(w, http.StatusNotFound, err)
 			return
 		}
 		respondError(w, http.StatusInternalServerError, err)
 		return
 	}
+
+	// Establish the stream only after the provider accepts the session. An
+	// idle workspace must not consume the client's establishment deadline.
+	flusher.Flush()
 
 	for {
 		select {
@@ -233,7 +239,9 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 				h.logger.Error("failed to marshal log line", "error", err)
 				continue
 			}
-			fmt.Fprintf(w, "data: %s\n\n", string(data))
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", string(data)); err != nil {
+				return
+			}
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
