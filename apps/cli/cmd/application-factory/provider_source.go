@@ -73,16 +73,48 @@ var sourceSHA256 = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var sourcePrincipal = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
 var sourcePath = regexp.MustCompile(`^scaffolds/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$`)
 
+// Go source acquisition is intentionally narrower than a full repository
+// export. Only the scaffold package and its license/notice may be resolved.
+var goScaffoldPath = regexp.MustCompile(`^kit/scaffold/[A-Za-z0-9_-]+[.]go$`)
+
+const apacheSourceLicenseSHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+
+func sourcePathAllowed(provider, name string) bool {
+	switch provider {
+	case "ferrakit":
+		return sourcePath.MatchString(name)
+	case "go-saas":
+		return name == "LICENSE" || name == "NOTICE" || goScaffoldPath.MatchString(name)
+	default:
+		return false
+	}
+}
+
 func validateSourcePolicy(p sourcePolicy) error {
-	if p.Version != 1 || p.Provider != "ferrakit" || p.Entitlement != "private-source-read" || p.License != "MIT" {
-		return fmt.Errorf("explicit private-source-read policy for MIT Ferrakit required")
+	if p.Version != 1 || p.Entitlement != "private-source-read" ||
+		!((p.Provider == "ferrakit" && p.License == "MIT") || (p.Provider == "go-saas" && p.License == "Apache-2.0")) {
+		return fmt.Errorf("explicit supported private-source-read policy and matching license required")
 	}
 	if !repositoryID.MatchString(p.Repository) || p.RepositoryID <= 0 || !sourcePrincipal.MatchString(p.Principal) || p.PrincipalID <= 0 || !sourceSHA1.MatchString(p.Commit) || !sourceSHA1.MatchString(p.Tree) || len(p.Files) == 0 || len(p.Files) > 16 {
 		return fmt.Errorf("invalid provider identity or pins")
 	}
 	seen := map[string]bool{}
+	var license, notice, scaffold bool
 	for _, pin := range p.Files {
-		if !sourcePath.MatchString(pin.Path) || path.Clean(pin.Path) != pin.Path || !filepath.IsLocal(pin.Path) || !sourceSHA1.MatchString(pin.Blob) || !sourceSHA256.MatchString(pin.SHA256) {
+		if p.Provider == "go-saas" {
+			switch pin.Path {
+			case "LICENSE":
+				if pin.SHA256 != apacheSourceLicenseSHA256 {
+					return fmt.Errorf("unsupported Apache-2.0 license text pin")
+				}
+				license = true
+			case "NOTICE":
+				notice = true
+			default:
+				scaffold = scaffold || goScaffoldPath.MatchString(pin.Path)
+			}
+		}
+		if !sourcePathAllowed(p.Provider, pin.Path) || path.Clean(pin.Path) != pin.Path || !filepath.IsLocal(pin.Path) || !sourceSHA1.MatchString(pin.Blob) || !sourceSHA256.MatchString(pin.SHA256) {
 			return fmt.Errorf("invalid scaffold source pin")
 		}
 		for _, segment := range strings.Split(pin.Path, "/") {
@@ -95,6 +127,9 @@ func validateSourcePolicy(p sourcePolicy) error {
 			return fmt.Errorf("duplicate source path")
 		}
 		seen[key] = true
+	}
+	if p.Provider == "go-saas" && !(license && notice && scaffold) {
+		return fmt.Errorf("Go scaffold policy requires license, notice and scaffold file pins")
 	}
 	for key := range seen {
 		for ancestor := path.Dir(key); ancestor != "."; ancestor = path.Dir(ancestor) {
