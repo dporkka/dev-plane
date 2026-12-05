@@ -122,12 +122,13 @@ func verifyPrivateReference(ctx context.Context, raw []byte, pin string, api sou
 // governs metadata verification. A timeout emits no success receipt.
 func runPrivateReferenceProcess(in io.Reader, out io.Writer, pin string, api sourceAPI, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	timer := time.AfterFunc(timeout, func() { os.Exit(124) })
 	raw, err := io.ReadAll(io.LimitReader(in, maxManifestBytes+1))
 	if !timer.Stop() {
+		cancel()
 		os.Exit(124)
 	}
+	defer cancel()
 	if err != nil {
 		return err
 	}

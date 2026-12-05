@@ -241,12 +241,24 @@ func TestOwnedDatabaseStreamCancellation(t *testing.T) {
 
 				if mode != "signed expiry" {
 					cancel()
+				} else {
+					synctest.Wait()
+					time.Sleep(time.Until(expiry.Add(-time.Nanosecond)))
+					synctest.Wait()
+					select {
+					case err := <-done:
+						t.Fatalf("stream stopped before signed expiry: %v", err)
+					default:
+					}
 				}
 				select {
 				case e = <-done:
 					want := context.Canceled
 					if mode == "signed expiry" {
 						want = context.DeadlineExceeded
+						if time.Now().Before(expiry) {
+							t.Fatal("deadline completed before signed expiry")
+						}
 					}
 					if !errors.Is(e, want) {
 						t.Fatalf("want %v, got %v", want, e)

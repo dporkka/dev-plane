@@ -39,6 +39,7 @@ type sourcePolicy struct {
 	License      string      `json:"license"`
 	Entitlement  string      `json:"entitlement"`
 	Files        []sourcePin `json:"files"`
+	policySHA256 string
 }
 type sourceAPI interface {
 	get(context.Context, string, any) error
@@ -298,9 +299,10 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	// Receipt stays private, with the source. It describes acquisition only,
 	// not a premium entitlement, qualified provider, or deployable application.
 	receipt, err := json.MarshalIndent(struct {
-		Policy sourcePolicy `json:"policy"`
-		Status string       `json:"status"`
-	}{p, "source-resolved-unqualified"}, "", "  ")
+		Policy       sourcePolicy `json:"policy"`
+		Status       string       `json:"status"`
+		PolicySHA256 string       `json:"policy_sha256,omitempty"`
+	}{p, "source-resolved-unqualified", p.policySHA256}, "", "  ")
 	if err != nil {
 		return "", err
 	}
@@ -346,8 +348,11 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	return workspace, nil
 }
 
-func sourcePolicyFile(filename string) (sourcePolicy, error) {
+func sourcePolicyFile(filename, pin string) (sourcePolicy, error) {
 	var p sourcePolicy
+	if !sourceSHA256.MatchString(pin) {
+		return p, fmt.Errorf("invalid source policy digest pin")
+	}
 	f, err := openReceipt(filename)
 	if err != nil {
 		return p, err
@@ -359,6 +364,9 @@ func sourcePolicyFile(filename string) (sourcePolicy, error) {
 	}
 	if len(raw) > maxHandoffBytes {
 		return p, fmt.Errorf("source policy exceeds limit")
+	}
+	if digest(raw) != pin {
+		return p, fmt.Errorf("source policy digest mismatch")
 	}
 	if err = json.Unmarshal(raw, &p); err != nil {
 		return p, err
@@ -373,5 +381,6 @@ func sourcePolicyFile(filename string) (sourcePolicy, error) {
 	if err = json.Compact(&compact, raw); err != nil || !bytes.Equal(compact.Bytes(), canonical) {
 		return p, fmt.Errorf("source policy must be canonical JSON")
 	}
+	p.policySHA256 = pin
 	return p, validateSourcePolicy(p)
 }

@@ -25,14 +25,18 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	// Load .env file if present
-	godotenv.Load()
+	_ = godotenv.Load()
 
 	// Load configuration
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid configuration: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// Setup logger
@@ -54,14 +58,18 @@ func main() {
 	db, err := initDB(cfg.DatabaseURL)
 	if err != nil {
 		logger.Error("failed to initialize database", "error", err)
-		os.Exit(1)
+		return 1
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			logger.Error("database close failed", "error", err)
+		}
+	}()
 
 	// Run migrations
 	if err := runMigrations(db, cfg.DatabaseURL); err != nil {
 		logger.Error("failed to run migrations", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	logger.Info("database initialized and migrations applied")
@@ -94,10 +102,11 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server shutdown error", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	<-outboxDone
 	logger.Info("server stopped gracefully")
+	return 0
 }
 
 // initDB initializes a database connection based on the DATABASE_URL.

@@ -244,10 +244,16 @@ service.
 
 ```sh
 cd apps/cli
-go run ./cmd/application-factory resolve-private-source /path/to/private-policy.json /path/to/private-parent
+go run ./cmd/application-factory resolve-private-source /path/to/private-policy.json <approved-policy-sha256> /path/to/private-parent
 ```
 
 The operator supplies a trusted local policy outside the application manifest.
+The exact policy bytes must match a SHA-256 pin obtained through an
+independently reviewed operator channel, not recomputed from an untrusted
+request. The old unpinned invocation is rejected. The private acquisition
+receipt includes this exact-byte digest. This is content integrity only;
+caller-provided hashes are not independent signed authorization, and this
+command remains operator-only, not an agent privilege boundary.
 It is a **local source-read authorization**, not a Syntyr Pro entitlement,
 a signed central policy, or a production admission token. Keep the policy
 outside public repositories. Use canonical JSON in this field order:
