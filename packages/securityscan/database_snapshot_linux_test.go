@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -201,66 +202,68 @@ func TestOwnedDatabaseStreamCancellation(t *testing.T) {
 	h := sha256.Sum256(b.Bytes())
 	for _, mode := range []string{"blocked initial read", "blocked EOF probe", "signed expiry"} {
 		t.Run(mode, func(t *testing.T) {
-			now := time.Now().UTC()
-			expiry := now.Add(time.Minute)
-			if mode == "signed expiry" {
-				expiry = now.Add(time.Second)
-			}
-			m := DatabaseSnapshotManifest{Version: 1, Source: "https://example.invalid/npm/all.zip", Generation: "fixture-stream", SHA256: hex.EncodeToString(h[:]), CompressedBytes: int64(b.Len()), ExpandedBytes: int64(len(body)), Records: 1, IssuedAt: now, ExpiresAt: expiry}
-			raw, e := json.Marshal(m)
-			if e != nil {
-				t.Fatal(e)
-			}
-			sig := ed25519.Sign(priv, append([]byte(databaseManifestDomain), raw...))
-			p := DatabaseSnapshotPolicy{Source: m.Source, PublicKey: pub, MaxCompressedBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxRecords: 10, MaxAge: time.Hour}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			dir := t.TempDir()
-			if e = os.Chmod(dir, 0700); e != nil {
-				t.Fatal(e)
-			}
-			source := &blockingDatabaseStream{blocked: make(chan struct{}), released: make(chan struct{})}
-			if mode == "blocked EOF probe" {
-				source.data = bytes.NewReader(b.Bytes())
-			}
-			done := make(chan error, 1)
-			go func() {
-				s, e := PrepareDatabaseSnapshotFromStream(ctx, dir, source, raw, sig, p)
-				if s != nil {
-					_ = s.Close()
-				}
-				done <- e
-			}()
-			select {
-			case <-source.blocked:
-			case <-time.After(3 * time.Second):
-				t.Fatal("targeted read not reached")
-			}
-
-			if mode != "signed expiry" {
-				cancel()
-			}
-			select {
-			case e = <-done:
-				want := context.Canceled
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now().UTC()
+				expiry := now.Add(time.Minute)
 				if mode == "signed expiry" {
-					want = context.DeadlineExceeded
+					expiry = now.Add(time.Second)
 				}
-				if !errors.Is(e, want) {
-					t.Fatalf("want %v, got %v", want, e)
+				m := DatabaseSnapshotManifest{Version: 1, Source: "https://example.invalid/npm/all.zip", Generation: "fixture-stream", SHA256: hex.EncodeToString(h[:]), CompressedBytes: int64(b.Len()), ExpandedBytes: int64(len(body)), Records: 1, IssuedAt: now, ExpiresAt: expiry}
+				raw, e := json.Marshal(m)
+				if e != nil {
+					t.Fatal(e)
 				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("owned stream failed to unblock")
-			}
-			entries, e := os.ReadDir(dir)
-			if e != nil || len(entries) != 0 {
-				t.Fatal("staging file leaked", e)
-			}
-			select {
-			case <-source.released:
-			default:
-				t.Fatal("owned source not closed")
-			}
+				sig := ed25519.Sign(priv, append([]byte(databaseManifestDomain), raw...))
+				p := DatabaseSnapshotPolicy{Source: m.Source, PublicKey: pub, MaxCompressedBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxRecords: 10, MaxAge: time.Hour}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				dir := t.TempDir()
+				if e = os.Chmod(dir, 0700); e != nil {
+					t.Fatal(e)
+				}
+				source := &blockingDatabaseStream{blocked: make(chan struct{}), released: make(chan struct{})}
+				if mode == "blocked EOF probe" {
+					source.data = bytes.NewReader(b.Bytes())
+				}
+				done := make(chan error, 1)
+				go func() {
+					s, e := PrepareDatabaseSnapshotFromStream(ctx, dir, source, raw, sig, p)
+					if s != nil {
+						_ = s.Close()
+					}
+					done <- e
+				}()
+				select {
+				case <-source.blocked:
+				case <-time.After(3 * time.Second):
+					t.Fatal("targeted read not reached")
+				}
+
+				if mode != "signed expiry" {
+					cancel()
+				}
+				select {
+				case e = <-done:
+					want := context.Canceled
+					if mode == "signed expiry" {
+						want = context.DeadlineExceeded
+					}
+					if !errors.Is(e, want) {
+						t.Fatalf("want %v, got %v", want, e)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("owned stream failed to unblock")
+				}
+				entries, e := os.ReadDir(dir)
+				if e != nil || len(entries) != 0 {
+					t.Fatal("staging file leaked", e)
+				}
+				select {
+				case <-source.released:
+				default:
+					t.Fatal("owned source not closed")
+				}
+			})
 		})
 	}
 }
