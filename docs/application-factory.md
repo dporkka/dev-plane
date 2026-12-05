@@ -18,7 +18,7 @@ The version-1 JSON manifest accepts:
 | backend | go, rust, typescript, nulang |
 | ui | syntyr, none |
 | database | postgres |
-| capabilities | Optional array: identity, organizations, authorization, billing, audit, files, notifications, reporting, api-client, data-grid, geospatial, offline-sync, media-capture, mobile-shell, desktop-shell, workflow, import-export, feedback; see identity capability contract for additional identity options |
+| capabilities | Optional array: identity, organizations, authorization, billing, audit, files, notifications, reporting, api-client, data-grid, geospatial, offline-sync, media-capture, mobile-shell, desktop-shell, workflow, import-export, feedback; see the identity and commercial SaaS sections for additional options |
 | deployment | local, nulang-cloud |
 
 Unknown, duplicate and null keys, duplicate capabilities, unsupported values, trailing JSON and inputs larger than 64 KiB fail closed. The output is deterministic even when the requested capability order changes.
@@ -48,6 +48,26 @@ pins or proprietary material to the public catalog. Offline synchronization
 must additionally prove per-account isolation, durable replay, idempotency,
 conflict handling and revocation before being promoted. Mobile and desktop
 shells require actual target-platform build and runtime acceptance.
+
+## Commercial SaaS capability planning
+
+The advisory catalog includes onboarding, entitlements, usage-metering,
+checkout, billing-portal, payment-recovery, notification-preferences,
+file-management, resource-crud, application-search, dashboards,
+scheduled-reports, jobs, webhooks, integrations, feature-flags,
+customer-support, data-lifecycle, product-analytics and approvals.
+Use `application-factory capabilities` to inspect the deterministic prerequisite
+graph. These are desired capabilities, not provider selections or evidence of
+payment, tenant isolation, external delivery or data deletion.
+
+The commercial golden path is an advisory plan covering identity,
+organizations, onboarding, checkout, usage-metering, resource-crud,
+notification-preferences, dashboards, billing-portal and data-lifecycle.
+Existing web, mobile-shell and desktop-shell steps may be planned together
+against one backend and API-client contract. Keep product-specific source
+pins and target qualification receipts in the entitled private project;
+neither planning nor catalog discovery grants generation, distribution,
+deployment, paid build, or payment authority.
 
 ## Identity capability planning
 
