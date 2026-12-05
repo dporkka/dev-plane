@@ -236,3 +236,20 @@ their Git blob identities and SHA-256 hashes against upstream.
 The exports are logical-point tokens for native clients, not a native
 application template or device qualification. They do not change provider
 pins, generation receipts, or authorization to generate/deploy native apps.
+
+#### Private Go SaaS scaffold acquisition
+
+A second explicitly selected policy provider, `go-saas`, accepts only
+`Apache-2.0` with the existing `private-source-read` entitlement.
+The same authenticated principal, numeric repository, private visibility,
+read permission, detected license, commit/tree, file mode, blob and SHA-256
+checks apply. The allowlist is restricted to `kit/scaffold/*.go`,
+`LICENSE` and `NOTICE`; a complete canonical Apache-2.0 license pin,
+a notice pin and at least one scaffold file pin are mandatory. The accepted
+license text digest is the standard Apache-2.0 text shipped as a public
+test fixture. Other text variants require explicit review, not an override.
+All existing size, file-count and private filesystem bounds remain unchanged.
+This resolves selected source bytes only: it does not fetch dependencies,
+build the Go kernel, qualify an application, grant redistribution rights,
+enable generation or authorize production access. A repository with unknown
+license classification remains denied.
