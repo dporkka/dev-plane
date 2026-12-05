@@ -20,16 +20,20 @@ import (
 	_ "github.com/lib/pq"
 )
 
-func main() {
-	addr := flag.String("listen", "127.0.0.1:9443", "literal loopback TCP address")
-	flag.Parse()
-	if err := run(*addr); err != nil {
-		log.Fatal(err)
+func run(args []string) error {
+	fs := flag.NewFlagSet("checkpoint-verifier", flag.ContinueOnError)
+	addr := fs.String("listen", "127.0.0.1:9443", "literal loopback TCP address")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	}
-}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
 
-func run(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
+	host, _, err := net.SplitHostPort(*addr)
 	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 		return errors.New("verifier requires literal loopback address")
 	}
@@ -56,7 +60,7 @@ func run(addr string) error {
 	db.SetConnMaxLifetime(5 * time.Minute)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	l, err := net.Listen("tcp", addr)
+	l, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return errors.New("verifier listen failed")
 	}
@@ -65,4 +69,11 @@ func run(addr string) error {
 		return errors.New("verifier hosting failed")
 	}
 	return nil
+}
+
+func main() {
+	// Only exit once run has unwound its listener, DB and signal defers.
+	if err := run(os.Args[1:]); err != nil {
+		log.Fatal(err)
+	}
 }
