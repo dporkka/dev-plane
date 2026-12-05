@@ -154,3 +154,29 @@ func TestAgentVaultReceiptMode(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentVaultRecoveryConfiguration(t *testing.T) {
+	t.Setenv("JWT_SECRET", "fixture-secret-at-least-32-characters")
+	t.Setenv("AGENTVAULT_ALLOWED_PROJECT_ID", "11111111-1111-4111-8111-111111111111")
+	t.Setenv("AGENTVAULT_URL", "http://127.0.0.1:1")
+	t.Setenv("AGENTVAULT_TOKEN", "fixture-token")
+	t.Setenv("AGENTVAULT_RECEIPT_MODE", "sha256-v1")
+	for _, org := range []string{"", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "malformed", "00000000-0000-0000-0000-000000000000"} {
+		t.Setenv("AGENTVAULT_RECOVERY_ORG_ID", org)
+		cfg, err := Load()
+		if org == "malformed" || org == "00000000-0000-0000-0000-000000000000" {
+			if err == nil {
+				t.Fatalf("invalid recovery organization %q accepted", org)
+			}
+			continue
+		}
+		if err != nil || cfg.AgentVaultRecoveryOrgID != org {
+			t.Fatalf("configuration %q: %v", org, err)
+		}
+	}
+	t.Setenv("AGENTVAULT_RECOVERY_ORG_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+	t.Setenv("AGENTVAULT_RECEIPT_MODE", "path-v1")
+	if _, err := Load(); err == nil {
+		t.Fatal("legacy path receipt mode admitted for recovery")
+	}
+}

@@ -22,6 +22,8 @@ import (
 	"github.com/ai-dev-control-plane/api/internal/otel"
 	"github.com/ai-dev-control-plane/api/internal/secrets"
 	events "github.com/ai-dev-control-plane/events"
+	"github.com/ai-dev-control-plane/policies"
+	"github.com/google/uuid"
 )
 
 // Server is the HTTP server for the API service.
@@ -91,7 +93,21 @@ func (s *Server) routes() {
 
 	// Initialize handlers
 	auditLogger := audit.NewLogger(s.db, s.logger)
-	capabilityKernel := capability.NewKernel(nil, nil, auditLogger, s.logger)
+	policyEngine := policies.DefaultEngine()
+	// A deployment administrator explicitly opts one organization into recovery.
+	// This does not grant other capabilities, override deny/ask policies, or
+	// substitute for the live project, destination and role checks in the outbox.
+	orgID, orgErr := uuid.Parse(s.config.AgentVaultRecoveryOrgID)
+	projectID, projectErr := uuid.Parse(s.config.AgentVaultAllowedProjectID)
+	if orgErr == nil && projectErr == nil && orgID != uuid.Nil && projectID != uuid.Nil &&
+		orgID.String() == s.config.AgentVaultRecoveryOrgID && projectID.String() == s.config.AgentVaultAllowedProjectID &&
+		s.config.AgentVaultReceiptMode == "sha256-v1" && s.config.AgentVaultToken != "" && s.config.AgentVaultURL != "" {
+		policyEngine.AddPolicy(policies.Policy{
+			Name: "operator_configured_agentvault_recovery", ResourceType: "task", Action: "recover_agentvault",
+			Effect: policies.EffectAllow, Conditions: map[string]any{"organization_id": orgID.String()},
+		})
+	}
+	capabilityKernel := capability.NewKernel(policyEngine, nil, auditLogger, s.logger)
 	h := handlers.NewHandler(s.db, s.logger).WithCapabilityKernel(capabilityKernel)
 	if s.config.SecretKeys != "" {
 		keyring, err := secrets.ParseKeyring(s.config.SecretKeys)
