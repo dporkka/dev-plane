@@ -91,7 +91,6 @@ func runWorker() int {
 	}
 
 	logger.Info("starting worker service",
-		"nats_url", *natsURL,
 		"db_driver", detectDriver(*dbURL),
 		"workspace_runtime", *runtimeName,
 	)
@@ -119,7 +118,16 @@ func runWorker() int {
 	logger.Info("database connected")
 
 	// Connect to NATS
-	eventBus, err := events.New(*natsURL)
+	expectedDomain, domainConfigured := os.LookupEnv("NATS_EXPECTED_DOMAIN")
+	if !domainConfigured {
+		logger.Error("NATS_EXPECTED_DOMAIN must be explicitly configured (empty for default domain)")
+		return 1
+	}
+	eventBus, err := events.NewAccountBound(*natsURL, events.BrokerIdentity{
+		Account:   os.Getenv("NATS_EXPECTED_ACCOUNT"),
+		Principal: os.Getenv("NATS_EXPECTED_PRINCIPAL"),
+		Domain:    expectedDomain,
+	})
 	if err != nil {
 		logger.Error("failed to connect to NATS", "error", err)
 		return 1
@@ -130,6 +138,13 @@ func runWorker() int {
 		}
 	}()
 
+	// Bound connections never transparently reconnect to an unchecked account.
+	// A lost broker connection requires process restart and fresh attestation.
+	eventBus.Conn().SetClosedHandler(func(_ *nats.Conn) { stop() })
+	if !eventBus.Conn().IsConnected() {
+		logger.Error("bound NATS connection closed during startup")
+		return 1
+	}
 	if err := eventBus.CreateStreams(); err != nil {
 		logger.Error("failed to create NATS streams", "error", err)
 		return 1
@@ -326,6 +341,10 @@ func runWorker() int {
 	logger.Info("shutdown signal received")
 	shutdownCtx.shutdown()
 	stopHealth()
+	if !eventBus.Conn().IsConnected() {
+		logger.Error("bound NATS connection lost; restart requires identity verification")
+		return 1
+	}
 	logger.Info("worker service stopped gracefully")
 	return 0
 }

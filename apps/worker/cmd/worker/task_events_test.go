@@ -12,7 +12,7 @@ type recordingTaskSubscriber struct {
 	handler  nats.MsgHandler
 }
 
-func (s *recordingTaskSubscriber) Subscribe(subject string, handler nats.MsgHandler) (*nats.Subscription, error) {
+func (s *recordingTaskSubscriber) SubscribeManual(subject string, handler nats.MsgHandler) (*nats.Subscription, error) {
 	s.subjects = append(s.subjects, subject)
 	s.handler = handler
 	return &nats.Subscription{}, nil
@@ -37,7 +37,7 @@ func TestTaskConsumerRoutesAllLifecycleEventsOnce(t *testing.T) {
 		t.Fatal(s.subjects)
 	}
 	for _, subject := range []string{events.TaskCreated, events.TaskApproved, events.TaskCompleted, events.TaskFailed, events.TaskUpdated} {
-		s.handler(&nats.Msg{Subject: subject})
+		s.handler(&nats.Msg{Subject: subject, Data: []byte(`{"task_id":"fixture"}`)})
 	}
 	for _, subject := range []string{events.TaskCreated, events.TaskApproved, events.TaskCompleted, events.TaskFailed} {
 		if seen[subject] != 1 {
@@ -58,6 +58,11 @@ func TestTaskConsumerSubscribeError(t *testing.T) {
 
 type failingTaskSubscriber struct{}
 
-func (failingTaskSubscriber) Subscribe(string, nats.MsgHandler) (*nats.Subscription, error) {
+func (failingTaskSubscriber) SubscribeManual(string, nats.MsgHandler) (*nats.Subscription, error) {
 	return nil, errors.New("fixture subscribe failure")
 }
+
+func (*recordingTaskSubscriber) PrepareTaskQuarantine() error                { return nil }
+func (*recordingTaskSubscriber) QuarantineTaskEvent(*nats.Msg, string) error { return nil }
+func (failingTaskSubscriber) PrepareTaskQuarantine() error                   { return nil }
+func (failingTaskSubscriber) QuarantineTaskEvent(*nats.Msg, string) error    { return nil }
