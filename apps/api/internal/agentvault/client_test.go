@@ -66,3 +66,23 @@ func TestNewClientDisabledWhenMissingConfig(t *testing.T) {
 		t.Fatal("expected nil client without token")
 	}
 }
+
+func TestCaptureDoesNotFollowRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("capture followed redirect to another endpoint")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer target.Close()
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL, status)
+			}))
+			defer origin.Close()
+			err := NewClient(origin.URL, "synthetic-test-token").LogEvent(t.Context(), Event{Title: "fixture"})
+			if err == nil {
+				t.Fatal("redirect must not be reported as successful capture")
+			}
+		})
+	}
+}

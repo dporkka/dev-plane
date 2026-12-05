@@ -1,0 +1,21 @@
+version: 1
+verification:
+  fast:
+    command: go test ./...
+  full:
+    command: go test -race ./...
+work:
+  isolation: worktree
+  max_parallel_cost: 1
+  require_clean_handoff: true
+review:
+  independent: true
+  exact_head: true
+risk:
+  - paths:
+      - migrations/**
+    level: high
+    requires:
+      - full
+      - independent_review
+      - human_approval
