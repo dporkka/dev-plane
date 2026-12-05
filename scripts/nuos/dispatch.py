@@ -63,10 +63,14 @@ def main():
     source = Path(__file__).with_name("allocator_dispatch.c")
     flags = ["-O2", "-pthread", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory(prefix="nuos-dispatch-") as tmp:
+        snapshot = Path(tmp) / "allocator_dispatch.c"
+        shutil.copyfile(source, snapshot)
+        source = snapshot
+        source_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
         binary = Path(tmp) / "probe"
         run([compiler, *flags, str(source), "-ldl", "-o", str(binary)], env)
         evidence = {"scope": "advisory batch allocation; includes thread creation/join",
-                    "source_sha256": digest(source), "artifact": identify(binary, machine),
+                    "source_sha256": source_sha256, "artifact": identify(binary, machine),
                     "compiler": run([compiler, "--version"], env).splitlines()[0],
                     "flags": flags, "host_profile": host_profile(), "allocators": identities,
                     "dispatch": {"default": "RTLD_DEFAULT verified", "jemalloc": "LD_PRELOAD verified",

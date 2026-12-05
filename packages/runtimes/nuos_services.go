@@ -73,6 +73,9 @@ func RenderNuOSDinit(m NuOSServiceManifest, catalog map[string][]string) (NuOSDi
 		}
 		indegree[name] = len(seen)
 	}
+	// Fresh Dinit 0.23 loading permits recursion levels 0 through 31.
+	// Both required and optional edges participate in the load graph.
+	depth := make(map[string]int, len(services))
 	order := make([]string, 0, len(services))
 	for len(indegree) > 0 {
 		ready := []string{}
@@ -89,6 +92,12 @@ func RenderNuOSDinit(m NuOSServiceManifest, catalog map[string][]string) (NuOSDi
 		order = append(order, n)
 		delete(indegree, n)
 		for _, d := range dependents[n] {
+			if next := depth[n] + 1; next > depth[d] {
+				if next >= 32 {
+					return NuOSDinitPlan{}, fmt.Errorf("service dependency depth exceeds fresh Dinit load limit")
+				}
+				depth[d] = next
+			}
 			indegree[d]--
 		}
 	}

@@ -1,6 +1,7 @@
 package runtimes
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -79,6 +80,31 @@ func TestNuOSServiceNoShellOrAutomaticRestart(t *testing.T) {
 	for _, s := range p.Files {
 		if strings.Contains(s, "/bin/sh") || !strings.Contains(s, "restart = false\n") {
 			t.Fatal(s)
+		}
+	}
+}
+
+// Fresh Dinit 0.23 loading permits depths 0..31, not 32.
+func TestNuOSDinitFreshLoadDepth(t *testing.T) {
+	for _, count := range []int{32, 33} {
+		m := NuOSServiceManifest{Version: 1}
+		for i := 0; i < count; i++ {
+			s := NuOSService{Name: fmt.Sprintf("s%02d", i), Program: "fixture", StopSeconds: 5}
+			if i+1 < count {
+				if i%2 == 0 {
+					s.Required = []string{fmt.Sprintf("s%02d", i+1)}
+				} else {
+					s.Optional = []string{fmt.Sprintf("s%02d", i+1)}
+				}
+			}
+			m.Services = append(m.Services, s)
+		}
+		plan, err := RenderNuOSDinit(m, map[string][]string{"fixture": {"/usr/bin/true"}})
+		if count == 32 && (err != nil || len(plan.Order) != 32) {
+			t.Fatalf("valid depth rejected: %v", err)
+		}
+		if count == 33 && (err == nil || !reflect.DeepEqual(plan, NuOSDinitPlan{})) {
+			t.Fatal("fresh loading recursion overflow accepted")
 		}
 	}
 }
