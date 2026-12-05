@@ -87,6 +87,25 @@ grants entitlement or authorizes deployment. Use the existing separate
 private-source resolution command with independently authorized policy and
 qualification evidence before source acquisition.
 
+## Private reference metadata verification
+
+Use `application-factory verify-private-reference <sha256>` with an
+operator-pinned version-1 policy on stdin. The exact fields are
+`version`, `reference_sha256`, `target`, `repository`,
+`repository_id`, `principal`, `principal_id`, `commit` and `tree`.
+Keep this policy and the resulting receipt in private custody. The existing
+authenticated GitHub CLI transport performs three GET requests: current
+principal, private repository identity/read permission, and pinned commit
+and tree. Mismatches fail closed; no source blobs are retrieved.
+
+The receipt binds the supplied policy digest and reports metadata
+verification only. It is not a signed attestation, authorization grant,
+proof that a commit is reachable from a protected branch, or evidence
+of runtime qualification. The operator must independently verify the
+reference document's bytes against the registry digest, its declared
+targets and paths, and the provenance of the selected Git pins. No
+generation or deployment is authorized by this command.
+
 ## Identity capability planning
 
 See [identity capability contract](application-factory-identity.md) for the optional
