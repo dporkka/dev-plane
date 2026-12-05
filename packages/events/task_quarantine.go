@@ -71,6 +71,9 @@ func (b *Bus) QuarantineTaskEvent(msg *nats.Msg, reason string) error {
 	if md.Stream != StreamTasks || md.Consumer != "tasks_star" || md.Sequence.Stream == 0 || !strings.HasPrefix(msg.Subject, "tasks.") {
 		return errors.New("unexpected task quarantine identity")
 	}
+	if b.identity != nil && md.Domain != b.identity.Domain {
+		return errors.New("quarantine delivery domain does not match bound broker")
+	}
 	switch reason {
 	case "invalid_event", "unsupported_subject", "retry_exhausted":
 	default:

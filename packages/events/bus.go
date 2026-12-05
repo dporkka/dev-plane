@@ -21,10 +21,11 @@ const (
 // Bus wraps a NATS connection and JetStream context to provide
 // typed stream management, publishing, and subscription.
 type Bus struct {
-	nc      *nats.Conn
-	js      nats.JetStreamContext
-	streams map[string]nats.StreamConfig
-	mu      sync.RWMutex
+	nc       *nats.Conn
+	js       nats.JetStreamContext
+	streams  map[string]nats.StreamConfig
+	identity *BrokerIdentity
+	mu       sync.RWMutex
 }
 
 // New connects to NATS at the given URL and creates a JetStream context.
