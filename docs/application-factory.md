@@ -291,3 +291,7 @@ This resolves selected source bytes only: it does not fetch dependencies,
 build the Go kernel, qualify an application, grant redistribution rights,
 enable generation or authorize production access. A repository with unknown
 license classification remains denied.
+
+## Advisory stack selection
+
+See [Application Factory stack advisor](application-factory-stack-advisor.md) for the offline stack-options and JSON/TOML stack-advise interfaces and their planned API, MCP, interactive UI and Dev Plan handoff. Discovery is not provider admission.
