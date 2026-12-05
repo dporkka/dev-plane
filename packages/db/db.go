@@ -40,6 +40,9 @@ func (db *DB) RunMigrations(migrationsDir string) error {
 	if err := goose.SetDialect(gooseDialect(db.Driver)); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)
 	}
+	if err := db.checkFactoryMigration027(migrationsDir); err != nil {
+		return err
+	}
 	return goose.Up(db.DB, migrationsDir)
 }
 

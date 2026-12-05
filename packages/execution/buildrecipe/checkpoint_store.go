@@ -32,7 +32,7 @@ func StoreCheckpoint(root *os.Root, c Checkpoint) error {
 	if err != nil {
 		return err
 	}
-	defer root.Remove(tmp)
+	defer func() { _ = root.Remove(tmp) }()
 	_, err = f.Write(raw)
 	if err == nil {
 		err = f.Sync()
@@ -60,8 +60,7 @@ func StoreCheckpoint(root *os.Root, c Checkpoint) error {
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
-	return dir.Sync()
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func LoadCheckpoint(root *os.Root, id string) (Checkpoint, error) {
@@ -73,7 +72,7 @@ func LoadCheckpoint(root *os.Root, id string) (Checkpoint, error) {
 	if err != nil {
 		return c, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return c, err
