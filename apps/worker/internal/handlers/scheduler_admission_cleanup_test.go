@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-var claimCleanupFailure = errors.New("fixture rows close failure")
+var errClaimCleanupFailure = errors.New("fixture rows close failure")
 
 type claimCleanupConnector struct{}
 
@@ -37,7 +37,7 @@ func (claimCleanupConn) QueryContext(context.Context, string, []driver.NamedValu
 type claimCleanupRows struct{ delivered bool }
 
 func (*claimCleanupRows) Columns() []string { return []string{"id", "metadata"} }
-func (*claimCleanupRows) Close() error      { return claimCleanupFailure }
+func (*claimCleanupRows) Close() error      { return errClaimCleanupFailure }
 func (r *claimCleanupRows) Next(dest []driver.Value) error {
 	if r.delivered {
 		return io.EOF
@@ -55,7 +55,7 @@ func TestSchedulerAdmissionPreservesScanAndCleanupErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "scan running scheduler claim") || !strings.Contains(err.Error(), "converting NULL to string") {
 		t.Fatalf("original scan failure lost: %v", err)
 	}
-	if !errors.Is(err, claimCleanupFailure) {
+	if !errors.Is(err, errClaimCleanupFailure) {
 		t.Fatalf("cleanup failure lost: %v", err)
 	}
 }
