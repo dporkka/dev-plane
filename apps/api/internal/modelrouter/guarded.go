@@ -45,21 +45,21 @@ func (r *Router) RouteCallGuarded(ctx context.Context, req CallRequest, a Attemp
 	if missingAuthority(a) {
 		return nil, errors.New("explicit attempt authority required")
 	}
-	return r.routeCall(ctx, req, func(ctx context.Context, p Provider, request CallRequest) (*CallResult, error, bool) {
+	return r.routeCall(ctx, req, func(ctx context.Context, p Provider, request CallRequest) (*CallResult, bool, error) {
 		if err := ctx.Err(); err != nil {
-			return nil, err, false
+			return nil, false, err
 		}
 		bounded, ok := p.(BoundedProvider)
 		if !ok {
-			return nil, errors.New("provider has no qualified cost bound"), false
+			return nil, false, errors.New("provider has no qualified cost bound")
 		}
 		bound, err := bounded.MaxAttemptCostMicrousd(request)
 		if err != nil || bound <= 0 {
-			return nil, errors.New("positive enforceable attempt bound required"), false
+			return nil, false, errors.New("positive enforceable attempt bound required")
 		}
 		id, err := a.Reserve(ctx, p.Name(), request.PreferredModel, bound)
 		if err != nil || id == "" {
-			return nil, errors.New("provider attempt reservation denied"), false
+			return nil, false, errors.New("provider attempt reservation denied")
 		}
 		var result *CallResult
 		if err = ctx.Err(); err == nil {
@@ -74,14 +74,14 @@ func (r *Router) RouteCallGuarded(ctx context.Context, req CallRequest, a Attemp
 		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if e := a.Record(recordCtx, id, outcome); e != nil {
-			return nil, fmt.Errorf("record provider attempt: %w", e), false
+			return nil, false, fmt.Errorf("record provider attempt: %w", e)
 		}
 		if err != nil {
-			return nil, err, ctx.Err() == nil
+			return nil, ctx.Err() == nil, err
 		}
 		if result == nil {
-			return nil, errors.New("missing provider result"), false
+			return nil, false, errors.New("missing provider result")
 		}
-		return result, nil, false
+		return result, false, nil
 	})
 }

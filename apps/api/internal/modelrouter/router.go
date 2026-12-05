@@ -203,11 +203,11 @@ func (r *Router) RouteCall(ctx context.Context, req CallRequest) (*CallResult, e
 	return r.routeCall(ctx, req, legacyAttempt)
 }
 
-type providerAttempt func(context.Context, Provider, CallRequest) (*CallResult, error, bool)
+type providerAttempt func(context.Context, Provider, CallRequest) (*CallResult, bool, error)
 
-func legacyAttempt(ctx context.Context, p Provider, req CallRequest) (*CallResult, error, bool) {
+func legacyAttempt(ctx context.Context, p Provider, req CallRequest) (*CallResult, bool, error) {
 	result, err := p.Call(ctx, req)
-	return result, err, err != nil
+	return result, err != nil, err
 }
 
 func (r *Router) routeCall(ctx context.Context, req CallRequest, attempt providerAttempt) (*CallResult, error) {
@@ -232,7 +232,7 @@ func (r *Router) routeCall(ctx context.Context, req CallRequest, attempt provide
 
 	selectedReq := req
 	selectedReq.PreferredModel = modelInfo.Name
-	result, err, retry := attempt(ctx, selectedProvider, selectedReq)
+	result, retry, err := attempt(ctx, selectedProvider, selectedReq)
 	if err != nil {
 		// Try fallback to next best model
 		if !retry {
@@ -258,7 +258,7 @@ func (r *Router) tryFallback(ctx context.Context, req CallRequest, failedModel *
 			}
 			fallbackReq := req
 			fallbackReq.PreferredModel = model.Name
-			result, err, retry := attempt(ctx, provider, fallbackReq)
+			result, retry, err := attempt(ctx, provider, fallbackReq)
 			if err == nil {
 				result.Model = model.Name
 				result.Provider = model.Provider
