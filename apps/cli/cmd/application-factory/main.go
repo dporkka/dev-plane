@@ -214,6 +214,9 @@ func plan(r io.Reader) (Plan, error) {
 }
 
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 && args[0] == "native-tokens" {
+		return writeNativeTokens(args[1], out)
+	}
 	if len(args) == 4 && args[0] == "plan-target" {
 		matrix, err := openReceipt(args[1])
 		if err != nil {
@@ -225,9 +228,6 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		return json.NewEncoder(out).Encode(result)
-	}
-	if len(args) == 2 && args[0] == "native-tokens" {
-		return writeNativeTokens(args[1], out)
 	}
 	if len(args) == 1 && args[0] == "capabilities" {
 		return json.NewEncoder(out).Encode(capabilityCatalog())
