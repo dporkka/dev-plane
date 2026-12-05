@@ -41,6 +41,7 @@ type NulangRepositorySeeder interface {
 type NulangCloudProvider struct {
 	*RemoteProvider
 	internalToken string
+	tenant        string
 	seeder        NulangRepositorySeeder
 }
 
@@ -74,20 +75,35 @@ func (p *NulangCloudProvider) wrapHTTPClient(client *http.Client) *http.Client {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	clone.Transport = &nulangAuthTransport{base: base, token: p.internalToken}
+	if previous, ok := base.(*nulangAuthTransport); ok {
+		base = previous.base
+	}
+	clone.Transport = &nulangAuthTransport{base: base, token: p.internalToken, tenant: p.tenant}
+	// Internal service credentials and mutation bodies must never follow
+	// redirects, including redirects accepted by a caller-supplied client.
+	clone.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	return &clone
 }
 
 type nulangAuthTransport struct {
-	base  http.RoundTripper
-	token string
+	base   http.RoundTripper
+	token  string
+	tenant string
 }
 
 func (t *nulangAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.Header = req.Header.Clone()
-	if t.token != "" {
-		clone.Header.Set("X-Internal-Auth-Token", t.token)
+	if strings.TrimSpace(t.token) == "" {
+		return nil, errors.New("Nulang runtime requires internal authentication")
+	}
+	clone.Header.Set("X-Internal-Auth-Token", t.token)
+	// Tenant context comes from the trusted provider instance, not the request.
+	clone.Header.Del("X-NLC-Tenant")
+	if t.tenant != "" {
+		clone.Header.Set("X-NLC-Tenant", t.tenant)
 	}
 	return t.base.RoundTrip(clone)
 }
@@ -140,12 +156,12 @@ type nulangWorkspaceResponse struct {
 }
 
 type nulangCheckpoint struct {
-	ID             string `json:"id"`
-	WorkspaceID    string `json:"workspace_id"`
-	CreatedAtMS    int64  `json:"created_at_ms"`
-	FormatVersion  int    `json:"format_version"`
-	RootfsSize     uint64 `json:"rootfs_size_bytes"`
-	WorkspaceSize  uint64 `json:"workspace_size_bytes"`
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
+	CreatedAtMS   int64  `json:"created_at_ms"`
+	FormatVersion int    `json:"format_version"`
+	RootfsSize    uint64 `json:"rootfs_size_bytes"`
+	WorkspaceSize uint64 `json:"workspace_size_bytes"`
 }
 
 type nulangCheckpointOperationResponse struct {
@@ -331,7 +347,7 @@ func (p *NulangCloudProvider) writeFileChunks(ctx context.Context, sessionID, pa
 			if err := p.doJSON(ctx, http.MethodPost, "/workspaces/"+url.PathEscape(sessionID)+"/files/write-chunk", map[string]any{
 				"path": path, "offset": offset,
 				"content_base64": base64.StdEncoding.EncodeToString(buffer[:n]),
-				"truncate": first, "sync": final,
+				"truncate":       first, "sync": final,
 			}, &response, ""); err != nil {
 				return err
 			}
