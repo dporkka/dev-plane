@@ -53,7 +53,7 @@ func checkWorkerCheckpointLease(t *testing.T, db *sql.DB, runID string, migrated
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := m.Acquire(ctx, runID, "fixture-owner", now, time.Minute); err != nil {
+	if err := m.Acquire(ctx, runID, "fixture-owner", time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE agent_runs SET status='running' WHERE id=$1", runID); err != nil {
