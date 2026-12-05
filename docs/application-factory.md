@@ -18,7 +18,7 @@ The version-1 JSON manifest accepts:
 | backend | go, rust, typescript, nulang |
 | ui | syntyr, none |
 | database | postgres |
-| capabilities | Optional array: identity, organizations, authorization, billing, audit, files, notifications, reporting, api-client, data-grid, geospatial, offline-sync, media-capture, mobile-shell, desktop-shell, workflow, import-export, feedback |
+| capabilities | Optional array: identity, organizations, authorization, billing, audit, files, notifications, reporting, api-client, data-grid, geospatial, offline-sync, media-capture, mobile-shell, desktop-shell, workflow, import-export, feedback; see identity capability contract for additional identity options |
 | deployment | local, nulang-cloud |
 
 Unknown, duplicate and null keys, duplicate capabilities, unsupported values, trailing JSON and inputs larger than 64 KiB fail closed. The output is deterministic even when the requested capability order changes.
@@ -48,6 +48,12 @@ pins or proprietary material to the public catalog. Offline synchronization
 must additionally prove per-account isolation, durable replay, idempotency,
 conflict handling and revocation before being promoted. Mobile and desktop
 shells require actual target-platform build and runtime acceptance.
+
+## Identity capability planning
+
+See [identity capability contract](application-factory-identity.md) for the optional
+identity deployment modes and identity feature prerequisites. All identity
+extensions remain plan-only and preserve existing identity plans.
 
 ## Next integration boundary
 
