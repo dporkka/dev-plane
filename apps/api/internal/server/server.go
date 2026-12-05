@@ -105,8 +105,10 @@ func (s *Server) routes() {
 	if s.eventBus != nil {
 		h = h.WithEventBus(s.eventBus)
 	}
-	if av := agentvaultclient.NewClient(s.config.AgentVaultURL, s.config.AgentVaultToken); av != nil {
-		h = h.WithAgentVault(av, s.config.AgentVaultProject)
+	if av := agentvaultclient.NewScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject); av != nil {
+		h = h.WithAgentVault(av)
+	} else if s.config.AgentVaultURL != "" {
+		s.logger.Warn("AgentVault logging disabled: configure a secure endpoint and explicit project binding")
 	}
 	ghAuth := handlers.NewGitHubAuthHandler(s.db, s.config)
 	wh := handlers.NewWebhookHandler().
