@@ -26,7 +26,7 @@ import (
 
 func main() {
 	// Load .env file if present
-	godotenv.Load()
+	_ = godotenv.Load()
 
 	// Load configuration
 	cfg, err := config.Load()
@@ -56,13 +56,14 @@ func main() {
 		logger.Error("failed to initialize database", "error", err)
 		os.Exit(1)
 	}
-	defer db.Close()
 
 	// Run migrations
 	if err := runMigrations(db, cfg.DatabaseURL); err != nil {
 		logger.Error("failed to run migrations", "error", err)
+		_ = db.Close()
 		os.Exit(1)
 	}
+	defer func() { _ = db.Close() }()
 
 	logger.Info("database initialized and migrations applied")
 

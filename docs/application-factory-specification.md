@@ -120,3 +120,16 @@ run and the verified provider contract. Claim/dispatch fencing, revocation,
 crash recovery, authoritative usage reconciliation, and all other call sites
 must be independently reviewed. Migration 029 is additive and candidate-local;
 audit concurrent migration numbers again before protected release.
+
+## Cumulative AgentVault migration qualification
+
+The cumulative candidate retains factory migrations 027–029 and moves the
+unpublished AgentVault outbox migration to 030. Preserve both original Git
+histories. The disposable SQLite and PostgreSQL tests exercise upgrade from
+29 to 30, rollback to 29 and reapplication, with existing factory draft,
+review and zero-budget authority records retained. Rollback drops the outbox
+and its contents; do not perform it on a database containing live receipts.
+This is not a migration-history repair for a database that already applied
+AgentVault's original 027. Inspect deployment migration custody independently
+before any release. The guarded model route remains unactivated; no execution
+admission, claim or dispatch authority is granted by this convergence.
