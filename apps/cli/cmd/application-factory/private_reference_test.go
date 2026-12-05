@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 const privateMetadataFixture = `{"version":1,"reference_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"web","repository":"example/private-app","repository_id":21,"principal":"example","principal_id":12,"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tree":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
@@ -40,7 +38,7 @@ func (f *referenceFake) get(_ context.Context, endpoint string, out any) error {
 
 func TestPrivateReferenceMetadata(t *testing.T) {
 	f := &referenceFake{}
-	result, err := verifyPrivateReference(context.Background(), strings.NewReader(privateMetadataFixture), digest([]byte(privateMetadataFixture)), f)
+	result, err := verifyPrivateReference(context.Background(), []byte(privateMetadataFixture), digest([]byte(privateMetadataFixture)), f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +60,7 @@ func TestPrivateReferenceRejectsMetadataMismatch(t *testing.T) {
 		{override: "repos/example/private-app/git/commits/" + strings.Repeat("a", 40), reply: `{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tree":{"sha":"cccccccccccccccccccccccccccccccccccccccc"}}`},
 	}
 	for i := range cases {
-		result, err := verifyPrivateReference(context.Background(), strings.NewReader(privateMetadataFixture), digest([]byte(privateMetadataFixture)), &cases[i])
+		result, err := verifyPrivateReference(context.Background(), []byte(privateMetadataFixture), digest([]byte(privateMetadataFixture)), &cases[i])
 		if err == nil || result.Status != "" {
 			t.Fatalf("case %d accepted", i)
 		}
@@ -80,56 +78,23 @@ func TestPrivateReferenceRejectsInputBeforeNetwork(t *testing.T) {
 	}
 	for i, raw := range cases {
 		f := &referenceFake{}
-		_, err := verifyPrivateReference(context.Background(), strings.NewReader(raw), digest([]byte(raw)), f)
+		_, err := verifyPrivateReference(context.Background(), []byte(raw), digest([]byte(raw)), f)
 		if err == nil || f.calls != 0 {
 			t.Fatalf("case %d accepted or called API", i)
 		}
 	}
 	f := &referenceFake{}
-	_, err := verifyPrivateReference(context.Background(), strings.NewReader(privateMetadataFixture), strings.Repeat("0", 64), f)
+	_, err := verifyPrivateReference(context.Background(), []byte(privateMetadataFixture), strings.Repeat("0", 64), f)
 	if err == nil || f.calls != 0 {
 		t.Fatal("invalid digest reached API")
 	}
 }
 
-func TestPrivateReferenceStalledPipeDeadline(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	defer w.Close()
-	if _, err = w.WriteString("{"); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	defer cancel()
-	f := &referenceFake{}
-	done := make(chan error, 1)
-	go func() {
-		receipt, err := verifyPrivateReference(ctx, r, digest([]byte(privateMetadataFixture)), f)
-		if receipt.Status != "" || f.calls != 0 {
-			done <- fmt.Errorf("stalled input reached API or produced receipt")
-			return
-		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("expected read deadline, got %v", err)
-		}
-	case <-time.After(time.Second):
-		w.Close()
-		<-done
-		t.Fatal("stalled pipe ignored context deadline")
-	}
-}
 func TestPrivateReferenceCanceledBeforeInput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f := &referenceFake{}
-	receipt, err := verifyPrivateReference(ctx, strings.NewReader(privateMetadataFixture), digest([]byte(privateMetadataFixture)), f)
+	receipt, err := verifyPrivateReference(ctx, []byte(privateMetadataFixture), digest([]byte(privateMetadataFixture)), f)
 	if !errors.Is(err, context.Canceled) || f.calls != 0 || receipt.Status != "" {
 		t.Fatalf("canceled input reached API: %v %d", err, f.calls)
 	}
