@@ -38,7 +38,8 @@ type databaseGenerationState struct {
 }
 
 // InitializeDatabaseGeneration explicitly seeds a new owner-private ledger
-// from an independently selected, verified prepared snapshot. Do not call
+// from an independently selected, verified prepared snapshot. Exact retries
+// reconcile an already committed identical record. Do not call
 // this to recover a missing ledger. Provisioning and backup rollback defense
 // require a separate trusted administrative process.
 func InitializeDatabaseGeneration(ctx context.Context, dir string, s *PreparedDatabaseSnapshot, pin DatabaseExecutionPin, p DatabaseGenerationPolicy) error {
@@ -49,7 +50,8 @@ func InitializeDatabaseGeneration(ctx context.Context, dir string, s *PreparedDa
 // Exact retries are idempotent; older generations, same-generation conflicts,
 // lost/corrupt state and authority changes fail closed. It is a local
 // high-water record, not a lease, execution pin issuer or permission to run.
-// The caller must preserve the private directory on durable storage, prevent
+// The caller must durably provision the directory (including its parent
+// directory entry) on local storage, preserve it, prevent
 // untrusted writes/restores, and fence actual execution/publication separately.
 func AdvanceDatabaseGeneration(ctx context.Context, dir string, s *PreparedDatabaseSnapshot, pin DatabaseExecutionPin, p DatabaseGenerationPolicy) error {
 	return recordDatabaseGeneration(ctx, dir, s, pin, p, false)
@@ -126,7 +128,8 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 		return err
 	}
 	current, err := root.OpenFile("current.json", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err == nil {
+	switch {
+	case err == nil:
 		ci, e := current.Stat()
 		if e != nil || !privateLedgerFile(ci, 0600, true) || ci.Size() > 8192 {
 			_ = current.Close()
@@ -148,8 +151,8 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 		if e != nil || !bytes.Equal(canon, raw) || old.Version != 1 || old.Source != p.Source || old.AuthoritySHA256 != authority || old.Generation == 0 || !validSHA256(old.AuthorizationSHA256) || !validSHA256(old.DatabaseSHA256) {
 			return errors.New("invalid or mismatched generation ledger record")
 		}
-		if initialize {
-			return errors.New("generation ledger already initialized")
+		if initialize && old != next {
+			return errors.New("generation ledger already initialized with different authorization")
 		}
 		if generation < old.Generation {
 			return errors.New("database generation rollback rejected")
@@ -166,9 +169,9 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 			}
 			return s.verifyExecutionPin(pin, time.Now())
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	case !errors.Is(err, os.ErrNotExist):
 		return err
-	} else if !initialize {
+	case !initialize:
 		return errors.New("generation ledger missing; explicit bootstrap required")
 	}
 	raw, err := json.Marshal(next)

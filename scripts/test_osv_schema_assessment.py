@@ -36,10 +36,19 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(final, assess(*args, shard_size=2, workers=1))
             receipt = next(out.glob("shard-*.json"))
             value = json.loads(receipt.read_text())
-            value["end"] += 1
+            from osv_schema_assessment import hash_value
+            for mutation in ("end", "coverage_sha256", "first_error_categories"):
+                changed = dict(value)
+                changed.pop("receipt_sha256")
+                if mutation == "end":
+                    changed["end"] += 1
+                else:
+                    changed.pop(mutation)
+                changed["receipt_sha256"] = hash_value(changed)
+                receipt.write_text(json.dumps(changed))
+                with self.assertRaises(ValueError):
+                    assess(*args, shard_size=2, workers=1)
             receipt.write_text(json.dumps(value))
-            with self.assertRaises(ValueError):
-                assess(*args, shard_size=2, workers=1)
 
     def test_reject_nonlocal_schema_reference_and_wrong_pin(self):
         from osv_schema_assessment import assess, digest
@@ -50,8 +59,16 @@ class AssessmentTests(unittest.TestCase):
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("a.json", '{}')
             schema = p / "schema.json"
-            schema.write_text('{"$ref":"https://example.invalid/schema"}')
-            with self.assertRaises(ValueError):
+            schema.write_text('{"$schema":"https://json-schema.org/draft/2020-12/schema","$ref":"https://example.invalid/schema"}')
+            with self.assertRaisesRegex(ValueError,"nonlocal schema reference"):
                 assess(archive, schema, digest(archive), digest(schema), p / "out", workers=1)
             with self.assertRaises(ValueError):
                 assess(archive, schema, "0" * 64, digest(schema), p / "out", workers=1)
+
+    def test_required_format_checker_cannot_be_silently_omitted(self):
+        from osv_schema_assessment import load_schema
+        with tempfile.TemporaryDirectory() as td:
+            schema = Path(td) / "schema.json"
+            schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "format": "devplane-unavailable-test-format"}))
+            with self.assertRaisesRegex(ValueError, "required format checker"):
+                load_schema(schema)

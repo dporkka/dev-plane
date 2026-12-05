@@ -12,6 +12,8 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import re
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -75,7 +77,27 @@ def load_schema(path):
         raise ValueError("expected explicit Draft 2020-12 schema")
     cls = validators.validator_for(schema)
     cls.check_schema(schema)
-    return cls(schema, format_checker=FormatChecker(), registry=Registry())
+    checker = FormatChecker()
+    def required_formats(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key == "format" and isinstance(child, str):
+                    yield child
+                yield from required_formats(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from required_formats(child)
+    missing = sorted(set(required_formats(schema)) - set(checker.checkers))
+    if missing:
+        raise ValueError("required format checker unavailable: " + ", ".join(missing))
+    return cls(schema, format_checker=checker, registry=Registry())
+
+
+def format_environment(validator):
+    # Bind active format checks and the installed distributions, including
+    # optional validators. This is a reproducibility fingerprint, not proof
+    # that the interpreter or installed code is authentic.
+    return {"python": sys.version, "formats": sorted(validator.format_checker.checkers), "distributions": sorted([d.metadata.get("Name", ""), d.version] for d in importlib.metadata.distributions())}
 
 
 def archive_index(archive):
@@ -111,7 +133,11 @@ def write_receipt(path, receipt):
             os.link(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(fd)
     finally:
@@ -121,6 +147,8 @@ def write_receipt(path, receipt):
 def validate_shard(args):
     archive, schema, out, binding, start, end, members = args
     validator = load_schema(schema)
+    if format_environment(validator) != binding["format_environment"]:
+        raise ValueError("worker format environment changed")
     counts = dict.fromkeys(("records", *CATEGORIES), 0)
     errors = {}
     coverage = hashlib.sha256()
@@ -158,8 +186,15 @@ def read_receipt(path, binding, start, end, members):
     if path.stat().st_size > MAX_MEMBER:
         raise ValueError("oversized receipt")
     receipt = strict_json(path.read_bytes())
+    if not isinstance(receipt, dict) or set(receipt) != {"binding", "start", "end", "index_sha256", "counts", "first_error_categories", "coverage_sha256", "receipt_sha256"}:
+        raise ValueError("invalid receipt fields")
+    if not isinstance(receipt["coverage_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", receipt["coverage_sha256"]):
+        raise ValueError("invalid coverage digest")
     checksum = receipt.pop("receipt_sha256", None)
     counts = receipt.get("counts", {})
+    hist = receipt["first_error_categories"]
+    if not isinstance(counts, dict) or not isinstance(hist, dict) or any(type(v) is not int or v <= 0 for v in hist.values()) or sum(hist.values()) != counts.get("schema_invalid"):
+        raise ValueError("invalid receipt diagnostic counts")
     if (checksum != hash_value(receipt) or receipt.get("binding") != binding or receipt.get("start") != start or receipt.get("end") != end or receipt.get("index_sha256") != hash_value(members) or set(counts) != {"records", *CATEGORIES} or any(type(v) is not int or v < 0 for v in counts.values()) or counts["records"] != end - start or sum(counts[k] for k in CATEGORIES) != end - start):
         raise ValueError(f"invalid receipt: {path.name}")
     receipt["receipt_sha256"] = checksum
@@ -171,10 +206,13 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
         raise ValueError("invalid assessment bounds")
     if digest(archive) != archive_sha256 or digest(schema) != schema_sha256:
         raise ValueError("input digest mismatch")
-    load_schema(schema)
+    validator = load_schema(schema)
     index = archive_index(archive)
-    binding = {"archive_sha256": archive_sha256, "schema_sha256": schema_sha256, "script_sha256": digest(Path(__file__)), "validator": importlib.metadata.version("jsonschema"), "referencing": importlib.metadata.version("referencing"), "format_checking": True, "shard_size": shard_size, "record_count": len(index), "index_sha256": hash_value(index)}
+    binding = {"archive_sha256": archive_sha256, "schema_sha256": schema_sha256, "script_sha256": digest(Path(__file__)), "validator": importlib.metadata.version("jsonschema"), "referencing": importlib.metadata.version("referencing"), "format_checking": True, "format_environment": format_environment(validator), "shard_size": shard_size, "record_count": len(index), "index_sha256": hash_value(index)}
     out.mkdir(mode=0o700, exist_ok=True)
+    if out.is_symlink() or out.stat().st_uid != os.geteuid() or out.stat().st_mode & 0o777 != 0o700:
+        raise ValueError("private owner receipt directory required")
+    sync_directory(out.parent)
     expected = [(start, min(start + shard_size, len(index))) for start in range(0, len(index), shard_size)]
     paths = {out / f"shard-{start:06d}-{end:06d}.json" for start, end in expected}
     if set(out.glob("shard-*.json")) - paths:
@@ -206,6 +244,7 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
             receipts.append(receipt["receipt_sha256"])
             for key in counts:
                 counts[key] += receipt["counts"][key]
+    sync_directory(out)
     return {"binding": binding, "complete": len(receipts) == len(expected), "counts": counts, "completed_shards": len(receipts), "expected_shards": len(expected), "ordered_receipts_sha256": hash_value(receipts), "production_admitted": False}
 
 

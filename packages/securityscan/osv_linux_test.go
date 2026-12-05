@@ -64,9 +64,17 @@ func TestOSVRealPinnedOfflineFixture(t *testing.T) {
 	for _, tc := range []struct {
 		mode, version string
 		findings      int
-	}{{"clean", "0.0.8", 0}, {"positive", "0.0.7", 1}} {
+	}{{"clean", "0.0.8", 0}, {"positive", "0.0.7", 1}, {"lower-boundary", "0.0.1", 1}, {"inside-range", "0.0.6", 1}, {"before-fixed-prerelease", "0.0.8-alpha.1", 1}, {"above-fixed", "0.0.9", 0}, {"later-major", "1.0.0", 0}} {
 		t.Run(tc.mode, func(t *testing.T) {
-			b, e := os.ReadFile(filepath.Join(root, tc.mode, "package-lock.json"))
+			var b []byte
+			var e error
+			if tc.mode == "clean" || tc.mode == "positive" {
+				b, e = os.ReadFile(filepath.Join(root, tc.mode, "package-lock.json"))
+			} else {
+				// Synthetic inventory versions derived from the unmodified upstream
+				// GHSA-whgm-jr23-g3j9 fixture: introduced 0, fixed 0.0.8 (SEMVER).
+				b, e = json.Marshal(map[string]any{"name": "range-boundary-fixture", "version": "1.0.0", "lockfileVersion": 3, "packages": map[string]any{"": map[string]any{"dependencies": map[string]string{"ansi-html": tc.version}}, "node_modules/ansi-html": map[string]string{"version": tc.version}}})
+			}
 			if e != nil {
 				t.Fatal(e)
 			}

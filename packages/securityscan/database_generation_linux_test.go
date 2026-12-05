@@ -72,8 +72,8 @@ func TestDatabaseGenerationLedgerPersistence(t *testing.T) {
 	if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
 		t.Fatal(e)
 	}
-	if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e == nil {
-		t.Fatal("existing ledger reinitialized")
+	if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
+		t.Fatal("exact initialization retry failed", e)
 	}
 	if e = AdvanceDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
 		t.Fatal(e)
@@ -83,6 +83,9 @@ func TestDatabaseGenerationLedgerPersistence(t *testing.T) {
 		t.Fatal("below floor admitted")
 	}
 	next, nextPin := generationFixture(t, pub, priv, "101")
+	if e = InitializeDatabaseGeneration(ctx, dir, next, nextPin, p); e == nil {
+		t.Fatal("different initialization accepted")
+	}
 	if e = AdvanceDatabaseGeneration(ctx, dir, next, nextPin, p); e != nil {
 		t.Fatal(e)
 	}
