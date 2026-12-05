@@ -92,7 +92,7 @@ func sourcePathAllowed(provider, name string) bool {
 
 func validateSourcePolicy(p sourcePolicy) error {
 	if p.Version != 1 || p.Entitlement != "private-source-read" ||
-		!((p.Provider == "ferrakit" && p.License == "MIT") || (p.Provider == "go-saas" && p.License == "Apache-2.0")) {
+		((p.Provider != "ferrakit" || p.License != "MIT") && (p.Provider != "go-saas" || p.License != "Apache-2.0")) {
 		return fmt.Errorf("explicit supported private-source-read policy and matching license required")
 	}
 	if !repositoryID.MatchString(p.Repository) || p.RepositoryID <= 0 || !sourcePrincipal.MatchString(p.Principal) || p.PrincipalID <= 0 || !sourceSHA1.MatchString(p.Commit) || !sourceSHA1.MatchString(p.Tree) || len(p.Files) == 0 || len(p.Files) > 16 {
@@ -128,8 +128,8 @@ func validateSourcePolicy(p sourcePolicy) error {
 		}
 		seen[key] = true
 	}
-	if p.Provider == "go-saas" && !(license && notice && scaffold) {
-		return fmt.Errorf("Go scaffold policy requires license, notice and scaffold file pins")
+	if p.Provider == "go-saas" && (!license || !notice || !scaffold) {
+		return fmt.Errorf("go-saas scaffold policy requires license, notice and scaffold file pins")
 	}
 	for key := range seen {
 		for ancestor := path.Dir(key); ancestor != "."; ancestor = path.Dir(ancestor) {

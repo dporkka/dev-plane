@@ -186,6 +186,21 @@ func BuildSpec() *Spec {
 func buildComponents() Components {
 	return Components{
 		Schemas: map[string]*Schema{
+			"FactoryDraftReceipt": {
+				Type:     "object",
+				Required: []string{"id", "specification_sha256", "source_sha256", "task_count", "status", "spending_authorized", "production_authorized", "execution_authorized", "review_required"},
+				Properties: map[string]*Schema{
+					"id":                    {Type: "string", Format: "uuid"},
+					"specification_sha256":  {Type: "string"},
+					"source_sha256":         {Type: "string"},
+					"task_count":            {Type: "integer"},
+					"status":                {Type: "string", Enum: []interface{}{"review-required"}},
+					"spending_authorized":   {Type: "boolean", Enum: []interface{}{false}},
+					"production_authorized": {Type: "boolean", Enum: []interface{}{false}},
+					"execution_authorized":  {Type: "boolean", Enum: []interface{}{false}},
+					"review_required":       {Type: "boolean", Enum: []interface{}{true}},
+				},
+			},
 			"Organization": {
 				Type:     "object",
 				Required: []string{"id", "name", "slug", "plan", "created_at", "updated_at"},
@@ -1277,6 +1292,29 @@ func buildPaths() map[string]PathItem {
 					"application/json": {Schema: &Schema{Ref: "#/components/schemas/Task"}},
 				}},
 				"400": {Description: "Invalid request"},
+			},
+		},
+	}
+	paths["/api/v1/projects/{projectID}/repositories/{repositoryID}/specification-drafts"] = PathItem{
+		Post: &Operation{
+			Tags:        []string{"Tasks"},
+			Summary:     "Import a review-only factory specification draft",
+			Description: "Submit exact factory.spec.v1 JSON bytes (maximum 128 KiB). The digest is a content pin, not authorization. Active tenant membership is checked transactionally. No runnable tasks or spending authority are created.",
+			OperationID: "createFactoryDraft",
+			Security:    []SecurityRequirement{{"bearerAuth": {}}},
+			Parameters: []Parameter{
+				{Name: "projectID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+				{Name: "repositoryID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+				{Name: "X-Specification-SHA256", In: "header", Required: true, Description: "Lowercase SHA-256 of the exact request body bytes.", Schema: &Schema{Type: "string"}},
+			},
+			RequestBody: &RequestBody{Required: true, Description: "A factory.spec.v1 review draft; see docs/application-factory-specification.md.", Content: map[string]MediaType{"application/json": {Schema: &Schema{Type: "object"}}}},
+			Responses: map[string]Response{
+				"201": {Description: "New immutable draft", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/FactoryDraftReceipt"}}}},
+				"200": {Description: "Idempotent replay", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/FactoryDraftReceipt"}}}},
+				"400": {Description: "Invalid draft or digest"},
+				"401": {Description: "Authentication required"},
+				"404": {Description: "Scope not found or access denied"},
+				"500": {Description: "Admission failed; safe to retry"},
 			},
 		},
 	}

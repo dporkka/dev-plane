@@ -28,3 +28,22 @@ Example (synthetic, no private producer data):
 ```
 
 The result is advisory and verification is `not-run`. Text is untrusted, not executable. No network calls, repository writes, persistence, task insertion, permissions, model spend, or deployment occur. A separate authenticated tenant-bound admission transaction, approval, authoritative budget and immutable receipt must precede any actual execution. The specification digest pins bytes, not authorization or source ownership. IDs are scoped to a specification revision; do not deduplicate globally by a task ID alone.
+
+## Review-only API admission
+
+The authenticated API accepts the exact same pinned bytes at
+`POST /api/v1/projects/{projectID}/repositories/{repositoryID}/specification-drafts`
+with `X-Specification-SHA256`. Active user, organization, project and repository
+must match in the database transaction. The request body is bounded to 128 KiB.
+
+A new draft returns 201; replay of identical bytes in the same scope returns
+200 with the original receipt. Different exact bytes are a distinct revision.
+The database retains the exact source JSON and one uniquely identified draft
+task per revision in topological order, in one transaction. All authority flags
+are false, and review remains required. The receipt does not authenticate the
+producer or prove acceptance criteria were executed. These records are separate
+from runnable tasks; there is deliberately no approval-to-dispatch transition.
+A transient serialization error is safe to retry with the same bytes.
+
+Migration 027 is provisional for this candidate lineage; reconcile other open
+migration branches before protected release.
