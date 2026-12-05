@@ -463,6 +463,29 @@ func buildComponents() Components {
 					"deleted_at":         {Type: "string", Format: "date-time", Nullable: true},
 				},
 			},
+			"ModelUsageReport": {
+				Type:     "object",
+				Required: []string{"from", "until", "source", "rows"},
+				Properties: map[string]*Schema{
+					"from":   {Type: "string", Format: "date-time"},
+					"until":  {Type: "string", Format: "date-time"},
+					"source": {Type: "string", Enum: []interface{}{"recorded_legacy"}},
+					"rows":   {Type: "array", Items: &Schema{Ref: "#/components/schemas/ModelUsageRow"}},
+				},
+			},
+			"ModelUsageRow": {
+				Type:     "object",
+				Required: []string{"provider", "model", "calls", "input_tokens", "output_tokens", "total_tokens", "recorded_cost_usd"},
+				Properties: map[string]*Schema{
+					"provider":          {Type: "string"},
+					"model":             {Type: "string"},
+					"calls":             {Type: "integer", Format: "int64"},
+					"input_tokens":      {Type: "integer", Format: "int64"},
+					"output_tokens":     {Type: "integer", Format: "int64"},
+					"total_tokens":      {Type: "integer", Format: "int64"},
+					"recorded_cost_usd": {Type: "number", Description: "Historical recorded amount, not verified provider invoice cost."},
+				},
+			},
 			"DashboardData": {
 				Type: "object",
 				Properties: map[string]*Schema{
@@ -1564,6 +1587,29 @@ func buildPaths() map[string]PathItem {
 				"200": {Description: "Dashboard data", Content: map[string]MediaType{
 					"application/json": {Schema: &Schema{Ref: "#/components/schemas/DashboardData"}},
 				}},
+			},
+		},
+	}
+
+	paths["/api/v1/organizations/{orgID}/model-usage"] = PathItem{
+		Get: &Operation{
+			Tags:        []string{"Dashboard"},
+			Summary:     "Get historical model usage (organization admin or owner)",
+			Description: "Half-open UTC interval; both timestamps or neither. Defaults to trailing 30 days; maximum 366 days. Historical recorded usage is not provider-verified settlement.",
+			OperationID: "getModelUsage",
+			Security:    []SecurityRequirement{{"bearerAuth": {}}},
+			Parameters: []Parameter{
+				{Name: "orgID", In: "path", Required: true, Schema: &Schema{Type: "string"}},
+				{Name: "from", In: "query", Schema: &Schema{Type: "string", Format: "date-time"}},
+				{Name: "until", In: "query", Schema: &Schema{Type: "string", Format: "date-time"}},
+			},
+			Responses: map[string]Response{
+				"200": {Description: "Historical model usage", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/ModelUsageReport"}}}},
+				"400": {Description: "Invalid reporting window"},
+				"401": {Description: "Unauthenticated"},
+				"403": {Description: "Admin access required"},
+				"404": {Description: "Organization not found"},
+				"503": {Description: "Usage ledger unavailable"},
 			},
 		},
 	}
