@@ -60,6 +60,13 @@ Use `application-factory capabilities` to inspect the deterministic prerequisite
 graph. These are desired capabilities, not provider selections or evidence of
 payment, tenant isolation, external delivery or data deletion.
 
+The commercial extension adds pricing-catalog, pricing-estimates,
+payment-ledger, refund-reconciliation, usage-history, referral-attribution,
+affiliate-commissions, partner-payouts, developer-portal, reseller-management,
+white-label-branding, report-sharing and commercial-screens. These remain
+advisory, including when all prerequisite steps are present. See
+[commercial contract boundaries](application-factory-commerce.md).
+
 The commercial golden path is an advisory plan covering identity,
 organizations, onboarding, checkout, usage-metering, resource-crud,
 notification-preferences, dashboards, billing-portal and data-lifecycle.
