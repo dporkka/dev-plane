@@ -104,6 +104,9 @@ func (c *Client) logEvent(ctx context.Context, event Event) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("agentvault capture returned status %d", resp.StatusCode)
 	}
+	if c.allowedProjectID != "" {
+		return validateAcknowledgement(resp, event.ExternalID)
+	}
 	return nil
 }
 
