@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "inventory-demo",
+  "backend": "go",
+  "ui": "syntyr",
+  "database": "postgres",
+  "capabilities": ["billing", "audit", "files"],
+  "deployment": "local"
+}

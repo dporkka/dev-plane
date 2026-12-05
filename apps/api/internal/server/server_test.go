@@ -11,10 +11,10 @@ import (
 
 func TestNew(t *testing.T) {
 	cfg := &config.Config{
-		NATSURL:    "", // no NATS to avoid real connection
-		JWTSecret:  "test-secret-that-is-at-least-thirty-two-bytes",
-		Port:       "8080",
-		LogLevel:   "info",
+		NATSURL:        "", // no NATS to avoid real connection
+		JWTSecret:      "test-secret-that-is-at-least-thirty-two-bytes",
+		Port:           "8080",
+		LogLevel:       "info",
 		AllowedOrigins: []string{"http://localhost:3000"},
 	}
 	logger := slog.Default()
@@ -30,10 +30,10 @@ func TestNew(t *testing.T) {
 
 func TestHandler(t *testing.T) {
 	cfg := &config.Config{
-		NATSURL:   "",
-		JWTSecret: "test-secret-that-is-at-least-thirty-two-bytes",
-		Port:      "8080",
-		LogLevel:  "info",
+		NATSURL:        "",
+		JWTSecret:      "test-secret-that-is-at-least-thirty-two-bytes",
+		Port:           "8080",
+		LogLevel:       "info",
 		AllowedOrigins: []string{"http://localhost:3000"},
 	}
 	s := New(cfg, nil, slog.Default())
@@ -45,10 +45,10 @@ func TestHandler(t *testing.T) {
 
 func TestClose_NilDB(t *testing.T) {
 	cfg := &config.Config{
-		NATSURL:   "",
-		JWTSecret: "test-secret-that-is-at-least-thirty-two-bytes",
-		Port:      "8080",
-		LogLevel:  "info",
+		NATSURL:        "",
+		JWTSecret:      "test-secret-that-is-at-least-thirty-two-bytes",
+		Port:           "8080",
+		LogLevel:       "info",
 		AllowedOrigins: []string{"http://localhost:3000"},
 	}
 	s := New(cfg, nil, slog.Default())
@@ -59,10 +59,10 @@ func TestClose_NilDB(t *testing.T) {
 
 func TestHealthEndpoint(t *testing.T) {
 	cfg := &config.Config{
-		NATSURL:   "",
-		JWTSecret: "test-secret-that-is-at-least-thirty-two-bytes",
-		Port:      "8080",
-		LogLevel:  "info",
+		NATSURL:        "",
+		JWTSecret:      "test-secret-that-is-at-least-thirty-two-bytes",
+		Port:           "8080",
+		LogLevel:       "info",
 		AllowedOrigins: []string{"http://localhost:3000"},
 	}
 	s := New(cfg, nil, slog.Default())
@@ -83,10 +83,10 @@ func TestHealthEndpoint(t *testing.T) {
 
 func TestReadyEndpoint(t *testing.T) {
 	cfg := &config.Config{
-		NATSURL:   "",
-		JWTSecret: "test-secret-that-is-at-least-thirty-two-bytes",
-		Port:      "8080",
-		LogLevel:  "info",
+		NATSURL:        "",
+		JWTSecret:      "test-secret-that-is-at-least-thirty-two-bytes",
+		Port:           "8080",
+		LogLevel:       "info",
 		AllowedOrigins: []string{"http://localhost:3000"},
 	}
 	s := New(cfg, nil, slog.Default())
@@ -102,5 +102,20 @@ func TestReadyEndpoint(t *testing.T) {
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	}
+}
+
+func TestUntrustedForwardedAddressDoesNotReplaceSocketPeer(t *testing.T) {
+	s := New(&config.Config{JWTSecret: "test-secret-that-is-at-least-thirty-two-bytes"}, nil, slog.Default())
+	s.router.Get("/test-peer", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(r.RemoteAddr)) })
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP", "True-Client-IP"} {
+		req := httptest.NewRequest(http.MethodGet, "/test-peer", nil)
+		req.RemoteAddr = "192.0.2.12:1234"
+		req.Header.Set(header, "203.0.113.99")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.String() != req.RemoteAddr || w.Body.String() != "192.0.2.12:1234" {
+			t.Fatalf("%s replaced peer: status=%d body=%q", header, w.Code, w.Body.String())
+		}
 	}
 }
