@@ -1,6 +1,8 @@
 package events
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ func TestTaskQuarantineAccountIsolation(t *testing.T) {
 		t.Skip("requires isolated NATS account ACL fixture")
 	}
 	connect := func(user string) *nats.Conn {
-		c, err := nats.Connect(url, nats.UserInfo(user, "fixture-only"), nats.Timeout(time.Second))
+		c, err := nats.Connect(url, nats.UserInfo(user, "fixture-only"), nats.Timeout(time.Second), nats.CustomInboxPrefix(fmt.Sprintf("_INBOX.devplane.%x", sha256.Sum256([]byte(user)))))
 		if err != nil {
 			t.Fatal(err)
 		}

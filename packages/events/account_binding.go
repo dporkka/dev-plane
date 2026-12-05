@@ -1,6 +1,8 @@
 package events
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -17,6 +19,14 @@ type BrokerIdentity struct {
 	Domain    string
 }
 
+// PrincipalInboxPrefix maps the expected authenticated principal to a single
+// safe NATS subject token. Operators must enforce matching broker-side ACLs;
+// this deterministic namespace is not itself an authorization mechanism.
+func PrincipalInboxPrefix(principal string) string {
+	digest := sha256.Sum256([]byte(principal))
+	return "_INBOX.devplane." + hex.EncodeToString(digest[:])
+}
+
 // NewAccountBound verifies identity before any application stream operations.
 // Disable transparent reconnect: a new connection must be freshly verified.
 // This is an identity assertion against a trusted broker, not a replacement
@@ -28,7 +38,7 @@ func NewAccountBound(endpoint string, expected BrokerIdentity) (*Bus, error) {
 		strings.TrimSpace(expected.Domain) != expected.Domain {
 		return nil, errors.New("missing or invalid expected broker identity")
 	}
-	nc, err := nats.Connect(endpoint, nats.NoReconnect(), nats.Timeout(5*time.Second))
+	nc, err := nats.Connect(endpoint, nats.NoReconnect(), nats.Timeout(5*time.Second), nats.CustomInboxPrefix(PrincipalInboxPrefix(expected.Principal)))
 	if err != nil {
 		return nil, errors.New("connect to expected broker failed")
 	}
