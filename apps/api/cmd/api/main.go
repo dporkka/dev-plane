@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
-	"github.com/pressly/goose/v3"
 	_ "github.com/lib/pq"
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/pressly/goose/v3"
 
 	"github.com/ai-dev-control-plane/api/internal/config"
 	"github.com/ai-dev-control-plane/api/internal/server"
@@ -72,6 +72,11 @@ func main() {
 	// Handle graceful shutdown on SIGTERM/SIGINT
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	outboxDone := make(chan struct{})
+	go func() {
+		defer close(outboxDone)
+		srv.RunAgentVaultOutbox(ctx)
+	}()
 
 	addr := fmt.Sprintf(":%s", cfg.Port)
 	go func() {
@@ -91,6 +96,7 @@ func main() {
 		logger.Error("server shutdown error", "error", err)
 		os.Exit(1)
 	}
+	<-outboxDone
 	logger.Info("server stopped gracefully")
 }
 

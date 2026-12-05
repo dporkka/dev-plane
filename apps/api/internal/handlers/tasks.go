@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	agentvaultclient "github.com/ai-dev-control-plane/api/internal/agentvault"
 	"github.com/ai-dev-control-plane/api/internal/authz"
 	"github.com/ai-dev-control-plane/api/internal/respond"
 	"github.com/ai-dev-control-plane/events"
@@ -275,8 +276,6 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, http.StatusInternalServerError, err)
 		return
 	}
-
-	h.logAgentVaultEvent(ctx, taskCreatedEvent(task, "web"))
 
 	respond.JSON(w, http.StatusCreated, task)
 }
@@ -608,7 +607,35 @@ func (h *Handler) insertTask(ctx context.Context, opts createTaskOptions) (Task,
 		metadata = opts.Metadata
 	}
 
-	_, err := h.db.ExecContext(ctx, `
+	// The optional vault receipt must commit atomically with the task. Foreign
+	// project and unsupported ingress tasks keep the existing non-export path.
+	receiptSource := source
+	if receiptSource == "dev_plan_brief" {
+		receiptSource = "dev-plan"
+	}
+	type taskExecutor interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	}
+	var executor taskExecutor = h.db
+	var tx *sql.Tx
+	if h.agentVaultOutbox.AdmitsTask(opts.ProjectID, receiptSource) {
+		var err error
+		tx, err = h.db.BeginTx(ctx, nil)
+		if err != nil {
+			return Task{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		var belongs bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM repositories
+			WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL)`, opts.RepositoryID, opts.ProjectID).Scan(&belongs); err != nil {
+			return Task{}, err
+		}
+		if !belongs {
+			return Task{}, errors.New("repository not found in admitted project")
+		}
+		executor = tx
+	}
+	_, err := executor.ExecContext(ctx, `
 		INSERT INTO tasks (id, project_id, repository_id, created_by, source, source_id, title,
 			description, status, priority, risk_level, target_branch, spec,
 			acceptance_criteria, max_cost, max_runtime_minutes, approval_requirements, metadata, created_at, updated_at)
@@ -617,6 +644,19 @@ func (h *Handler) insertTask(ctx context.Context, opts createTaskOptions) (Task,
 	`, id, opts.ProjectID, opts.RepositoryID, opts.CreatedBy, source, opts.SourceID, opts.Title, desc, priority, riskLevel, targetBranch, spec, criteria, opts.MaxCost, metadata, now)
 	if err != nil {
 		return Task{}, err
+	}
+
+	if tx != nil {
+		if err := h.agentVaultOutbox.Enqueue(ctx, tx, agentvaultclient.TaskCreatedReceipt{
+			TaskID: id, ProjectID: opts.ProjectID, RepositoryID: opts.RepositoryID,
+			Source: receiptSource, CreatedAt: now,
+		}); err != nil {
+			h.logger.Error("agentvault receipt could not be persisted")
+			return Task{}, errors.New("task receipt persistence failed")
+		}
+		if err := tx.Commit(); err != nil {
+			return Task{}, err
+		}
 	}
 
 	task := Task{

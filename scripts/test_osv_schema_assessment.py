@@ -139,3 +139,62 @@ class AssessmentTests(unittest.TestCase):
             self.assertTrue(validator.is_valid({"url": "https://example.invalid/path", "timestamp": "2026-12-05T00:00:00Z"}))
             self.assertFalse(validator.is_valid({"url": "example.invalid/path", "timestamp": "2026-12-05T00:00:00Z"}))
             self.assertFalse(validator.is_valid({"url": "https://example.invalid/path", "timestamp": "2026-02-30T00:00:00Z"}))
+
+    def test_replay_verifies_the_aggregated_receipt_not_a_replacement(self):
+        from unittest.mock import patch
+        from osv_schema_assessment import assess, digest, hash_value, read_receipt
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td); schema = p / 'schema.json'; archive = p / 'records.zip'; out = p / 'out'
+            schema.write_text(json.dumps({'$schema': 'https://json-schema.org/draft/2020-12/schema'}))
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('a.json', '{}')
+            args = (archive, schema, digest(archive), digest(schema), out)
+            assess(*args, workers=1)
+            path = next(out.glob('shard-*.json')); original = path.read_bytes()
+            changed = json.loads(original); changed.pop('receipt_sha256'); changed['coverage_sha256'] = '0' * 64; changed['receipt_sha256'] = hash_value(changed)
+            path.write_text(json.dumps(changed)); calls = 0
+            def read_and_replace(*args):
+                nonlocal calls
+                value = read_receipt(*args); calls += 1
+                if calls == 2:
+                    path.write_bytes(original)
+                return value
+            with patch('osv_schema_assessment.read_receipt', side_effect=read_and_replace):
+                with self.assertRaisesRegex(ValueError, 'replay mismatch'):
+                    assess(*args, workers=1, replay=True)
+
+    def test_reference_outside_schema_nodes_rejected(self):
+        from osv_schema_assessment import load_schema
+        with tempfile.TemporaryDirectory() as td:
+            schema = Path(td) / 'schema.json'
+            schema.write_text(json.dumps({'$schema': 'https://json-schema.org/draft/2020-12/schema', 'examples': [{'format': 'unavailable-test-format'}], '$ref': '#/examples/0'}))
+            with self.assertRaisesRegex(ValueError, 'reference outside schema'):
+                load_schema(schema)
+
+    def test_boolean_reference_outside_schema_rejected(self):
+        from osv_schema_assessment import load_schema
+        with tempfile.TemporaryDirectory() as td:
+            schema = Path(td) / 'schema.json'
+            schema.write_text(json.dumps({'$schema': 'https://json-schema.org/draft/2020-12/schema', 'examples': [False], '$ref': '#/examples/0'}))
+            with self.assertRaisesRegex(ValueError, 'reference outside schema'):
+                load_schema(schema)
+            schema.write_text(json.dumps({'$schema': 'https://json-schema.org/draft/2020-12/schema', '$defs': {'deny': False}, '$ref': '#/$defs/deny'}))
+            self.assertFalse(load_schema(schema).is_valid(123))
+
+    def test_receipt_disappearance_before_aggregation_rejected(self):
+        from unittest.mock import patch
+        from osv_schema_assessment import assess, digest, read_receipt
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td); schema = p / 'schema.json'; archive = p / 'records.zip'; out = p / 'out'
+            schema.write_text(json.dumps({'$schema': 'https://json-schema.org/draft/2020-12/schema'}))
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('a.json', '{}')
+            args = (archive, schema, digest(archive), digest(schema), out)
+            assess(*args, workers=1)
+            def read_and_remove(*args):
+                value = read_receipt(*args)
+                args[0].unlink()
+                return value
+            with patch('osv_schema_assessment.read_receipt', side_effect=read_and_remove):
+                with self.assertRaisesRegex(ValueError, 'receipt disappeared'):
+                    assess(*args, workers=1, replay=True)
