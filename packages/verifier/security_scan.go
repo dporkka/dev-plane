@@ -45,7 +45,15 @@ type SecurityScanAttestationPolicy struct {
 // CI facts, host observations and the scheduler-pinned execution identity.
 // The CI artifact must already bind the canonical measured manifest. Never
 // overwrite a provider artifact digest to make untrusted evidence qualify.
-func (a RemoteCIAttestor) AttestSecurityScan(ctx context.Context, q RemoteCIQuery, host AuthoritativeSecurityScanReader, p SecurityScanAttestationPolicy, now time.Time) (repoprotocol.RemoteCIReceipt, []byte, error) {
+func (a RemoteCIAttestor) AttestSecurityScan(ctx context.Context, q RemoteCIQuery, host AuthoritativeSecurityScanReader, p SecurityScanAttestationPolicy, _ time.Time) (repoprotocol.RemoteCIReceipt, []byte, error) {
+	// Retain the former time argument for source compatibility only.
+	// A caller-supplied wall clock must never authorize signing.
+	return a.attestSecurityScan(ctx, q, host, p, time.Now)
+}
+
+// Only tests may inject a clock; the public entry point uses the host clock.
+func (a RemoteCIAttestor) attestSecurityScan(ctx context.Context, q RemoteCIQuery, host AuthoritativeSecurityScanReader, p SecurityScanAttestationPolicy, clock func() time.Time) (repoprotocol.RemoteCIReceipt, []byte, error) {
+	now := clock().Round(0)
 	fail := func(msg string) (repoprotocol.RemoteCIReceipt, []byte, error) {
 		return repoprotocol.RemoteCIReceipt{}, nil, errors.New(msg)
 	}
@@ -108,11 +116,30 @@ func (a RemoteCIAttestor) AttestSecurityScan(ctx context.Context, q RemoteCIQuer
 	if err := ctx.Err(); err != nil {
 		return repoprotocol.RemoteCIReceipt{}, nil, err
 	}
+	// Fetching provider and host evidence can consume the entire lease.
+	// Never sign against the stale entry timestamp.
+	signingTime := clock().Round(0)
+	if signingTime.Before(now) || !signingTime.Before(p.LeaseExpiry) || signingTime.Before(record.FinishedAt) || signingTime.Sub(record.FinishedAt) > p.Scan.MaxAge {
+		return fail("lease or evidence expired during attestation")
+	}
+	if err := ctx.Err(); err != nil {
+		return repoprotocol.RemoteCIReceipt{}, nil, err
+	}
 	receipt, err := repoprotocol.SignSecurityScanCIReceipt(record, a.Policy.SignerKeyID, a.PrivateKey)
 	if err != nil {
 		return repoprotocol.RemoteCIReceipt{}, nil, err
 	}
-	if err = repoprotocol.VerifyTenantSecurityScanEvidence(receipt, raw, report, p.Scan, now); err != nil {
+	if err = repoprotocol.VerifyTenantSecurityScanEvidence(receipt, raw, report, p.Scan, signingTime); err != nil {
+		return repoprotocol.RemoteCIReceipt{}, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return repoprotocol.RemoteCIReceipt{}, nil, err
+	}
+	finishedTime := clock().Round(0)
+	if finishedTime.Before(signingTime) || finishedTime.Before(record.FinishedAt) || !finishedTime.Before(p.LeaseExpiry) || finishedTime.Sub(record.FinishedAt) > p.Scan.MaxAge {
+		return fail("lease or evidence expired before receipt return")
+	}
+	if err := ctx.Err(); err != nil {
 		return repoprotocol.RemoteCIReceipt{}, nil, err
 	}
 	return receipt, raw, nil

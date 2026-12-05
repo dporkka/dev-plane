@@ -2,7 +2,7 @@
   "schema_version": 1,
   "platform": "linux/amd64",
   "status": "candidate-only",
-  "digest_source": "GitHub upstream release asset metadata; not independently authenticated or downloaded",
+  "digest_source": "GitHub upstream release asset metadata; OSV-Scanner independently authenticated as documented, all other entries unqualified",
   "entries": [
     {
       "name": "gitleaks",
@@ -20,7 +20,17 @@
       "tag": "v2.7.1",
       "asset": "osv-scanner_linux_amd64",
       "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8",
-      "execution_admitted": false
+      "execution_admitted": false,
+      "provenance": {
+        "status": "verified",
+        "source_commit": "02f96a40691c2d155fdda799af436e111231e365",
+        "source_ref": "refs/tags/v2.7.1",
+        "predicate_type": "https://slsa.dev/provenance/v0.2",
+        "certificate_identity": "https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@refs/tags/v2.1.0",
+        "bundle_sha256": "7e07392792f013c036543008bb744272e384a88421a43a2b3dafa6da954589a6",
+        "verification_sha256": "94a50851eb29a0f202b5d2fcc52de56e1c1a8469564774e8505fe2accbfb10b9",
+        "offline_fixture": "exit-127-missing-database; empty results are not a clean verdict"
+      }
     },
     {
       "name": "syft",
