@@ -106,7 +106,14 @@ func (s *Server) routes() {
 	if s.eventBus != nil {
 		h = h.WithEventBus(s.eventBus)
 	}
-	if av := agentvaultclient.NewScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject); av != nil {
+	var av *agentvaultclient.Client
+	switch s.config.AgentVaultReceiptMode {
+	case "", "path-v1":
+		av = agentvaultclient.NewScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject)
+	case "sha256-v1":
+		av = agentvaultclient.NewIntegrityScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject)
+	}
+	if av != nil {
 		h = h.WithAgentVault(av)
 		s.agentVaultOutbox = agentvaultclient.NewOutbox(s.db, av)
 	} else if s.config.AgentVaultURL != "" {
@@ -169,6 +176,7 @@ func (s *Server) routes() {
 			r.Patch("/tasks/{id}", h.UpdateTask)
 			r.Post("/tasks/{id}/approve-spec", h.ApproveSpec)
 			r.Post("/tasks/{id}/cancel", h.CancelTask)
+			r.Post("/tasks/{id}/agentvault/recover", h.RecoverAgentVaultReceipt)
 
 			// Task actions
 			r.Get("/tasks/{id}/spec", h.GetTaskSpec)

@@ -42,6 +42,9 @@ func TestRealReceiverPostgresReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := NewScopedClient(endpoint, token, projectA, "factory")
+	if os.Getenv("AGENTVAULT_TEST_RECEIPT_MODE") == "sha256-v1" {
+		client = NewIntegrityScopedClient(endpoint, token, projectA, "factory")
+	}
 	if client == nil {
 		t.Fatal("invalid fixture endpoint")
 	}
