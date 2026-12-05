@@ -49,3 +49,19 @@ Exact #430 Codex review was blocked by the configured missing credential.
 Existing CodeRabbit review was explicitly requested; no approval is
 claimed. No automatic HIGH-risk merge, production mutation or paid
 commitment.
+
+## Subsequent NuOS convergence provenance
+
+The two-parent convergence 2d49e5d above is the historical #436
+predecessor, not the current NuOS union. Its ancestry is retained in #436
+a933f651b0eceebe647f281c119c113e3320671e. The later union
+58643ede6233e36ac6b5ebccfcd06406c633f21a (tree
+014d7899774ef01b59089cb6b5059613a4ffa989) has ordered parents
+#437 3f0a9c2f42b5082cba02b4e4e23aea35d9cea583 and #436
+a933f651b0eceebe647f281c119c113e3320671e. It also retains #435/#434
+and #432/#431 without modifying their published refs.
+PostgreSQL 18.7 retirement fixture evidence in the factory specification
+is earlier qualification; the immediate-shutdown/WAL harness described
+here was qualified on disposable PostgreSQL 16 by #436. The NuOS union
+reran the offline full repository suite, not those external database
+fixtures. Neither result authorizes live admission or production recovery.
