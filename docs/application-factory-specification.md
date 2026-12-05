@@ -228,3 +228,52 @@ preparation retirement, and a full autonomous application pilot remain
 separate release requirements. Rollback of 033/034 drops evidence; preserve
 durable custody first. Original AgentVault migration 027 history collision
 remains a deployment reconciliation requirement.
+
+## Terminal planning preparation retirement
+
+Review approval/revocation, preparation and planning claims now acquire the
+same tenant-scoped repository row lock before authority reads. PostgreSQL
+serialization failures require a fresh transaction; they never authorize an
+effect. The lock is scoped to active tenant/repository and privileged actor.
+This does not serialize arbitrary external identity administration or worker
+execution, which remain separate authorities.
+
+Migration 038 adds an append-only-by-API retirement receipt for already-revoked,
+zero-spend planning preparations. The exact linked approval and revocation,
+preparation and preview digest and active administrative actor are rechecked in
+the transaction. Exact same-actor replay returns the original receipt.
+Historical work, leases, review, landing, checkpoint and effect evidence is
+retained; no new execution authority is granted. Retirement does not recycle
+capacity, terminate external processes or remove evidence. The existing
+repository-wide promotion exclusion remains until the legacy/factory capacity
+boundary and cancellation/retirement lifecycle are independently qualified.
+No public retirement route or live landing trust is wired. A DBA can still
+mutate these records; database role separation and custody are required for
+production. Rolling back 038 loses retirement evidence.
+
+## Exact retirement revision and verifier recovery qualification
+
+Retirement recomputes the canonical scheduler preview even after review
+revocation and checks both exact persisted bytes and their digest. The
+caller cannot substitute changed base revision, specification bytes or
+task bindings while retaining the original digest. The RED regression
+reproduced the previous acceptance of a changed base; SQLite and disposable
+PostgreSQL verify rejection after the repair. Prior work and evidence remain
+unchanged, and retirement still cannot release capacity.
+
+The converged worker verifier fixtures independently qualify actual SIGKILL
+after observed durable commit and before client acknowledgement, replacement
+host replay, and credential rotation/revocation on disposable PostgreSQL
+18.7. This does not establish database-crash recovery or strict commit-instant
+expiry. The sole verifier-admission authority remains separate from factory
+planning. The upstream RED admission-provisioning finding remains unresolved:
+do not infer independent intent authorization from a planning identity,
+scheduler admission or caller-supplied lease digest. No live issuer or
+external runner is activated.
+
+Legacy scheduler capacity counts admitting/running agent_runs; factory
+planning uses work_items and a different admission boundary. A future
+integration must use one transactionally fenced capacity authority for
+actual execution and retain proof of cancellation before recycling slots.
+Do not translate planning lease expiry or retirement into external capacity
+release. Independent review is required before enabling a real runner.

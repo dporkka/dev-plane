@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -448,6 +449,39 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	}
 	crash()
 	t.Log("SIGKILL after durable commit and before client acknowledgement")
+	// Optional externally orchestrated database crash/restart. No container
+	// command or restart authority is exposed to the verifier or test child.
+	if dir := os.Getenv("CHECKPOINT_DB_RESTART_FIXTURE_DIR"); dir != "" {
+		if err = os.WriteFile(filepath.Join(dir, "committed"), []byte("checkpoint committed"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil := time.Now().Add(15 * time.Second)
+		for {
+			if _, err = os.Stat(filepath.Join(dir, "restarted")); err == nil {
+				break
+			}
+			if time.Now().After(waitUntil) {
+				t.Fatal("database restart not confirmed")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// A new connection observes the same exact durable receipt and signature.
+		fresh, err := sql.Open("postgres", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = fresh.Close() }()
+		var persisted, sigHex string
+		if err = fresh.QueryRowContext(ctx, "SELECT receipt_payload,signature_hex FROM worker_checkpoint_evidence WHERE effect_id=$1", string(intent.ID)).Scan(&persisted, &sigHex); err != nil {
+			t.Fatal(err)
+		}
+		want, err := json.Marshal(receipt)
+		if err != nil || persisted != string(want) || sigHex != hex.EncodeToString(sig) {
+			t.Fatal("durable evidence mismatch after database restart", err)
+		}
+		t.Log("exact signed checkpoint recovered after external database restart")
+	}
+
 	listener, err = net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

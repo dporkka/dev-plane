@@ -40,16 +40,8 @@ func (h *Handler) factoryWorkTx(ctx context.Context, req factoryAdmissionRequest
 	}
 	fail := func(e error) (*sql.Tx, []repoprotocol.WorkItem, error) { _ = tx.Rollback(); return nil, nil, e }
 	// A write lock precedes all reads; no separate check-then-claim.
-	r, err := tx.ExecContext(ctx, "UPDATE repositories SET updated_at=updated_at WHERE id=$1 AND deleted_at IS NULL", req.RepositoryID)
-	if err != nil {
+	if err = lockFactoryRepository(ctx, tx, req.OrganizationID, req.ProjectID, req.RepositoryID, req.ActorID); err != nil {
 		return fail(err)
-	}
-	n, err := r.RowsAffected()
-	if err != nil {
-		return fail(err)
-	}
-	if n != 1 {
-		return fail(errFactoryAdmission)
 	}
 	payload, err := validateFactoryAdmission(ctx, tx, req)
 	if err != nil {
