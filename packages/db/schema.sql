@@ -755,3 +755,8 @@ CREATE TABLE IF NOT EXISTS factory_execution_preparations (
     max_spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (max_spend_microusd = 0),
     created_at TEXT NOT NULL
 );
+
+-- Factory planning lease fence (no external effect grant)
+ALTER TABLE work_items ADD COLUMN factory_preparation_id UUID REFERENCES factory_execution_preparations(id);
+ALTER TABLE work_items ADD COLUMN claim_generation BIGINT NOT NULL DEFAULT 0 CHECK (claim_generation >= 0);
+CREATE INDEX idx_work_items_factory_preparation ON work_items(factory_preparation_id);

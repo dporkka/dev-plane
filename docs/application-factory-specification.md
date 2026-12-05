@@ -155,3 +155,32 @@ runner paths are activated. Positive spending remains forbidden.
 
 The PostgreSQL fixture applies migrations 001–031 and verifies concurrent
 preparation replay and privilege removal. No deployed schema is changed.
+
+## Internal factory promotion and planning lease fence
+
+Migration 032 adds the preparation reference and monotonic claim generation to
+the existing work-item store. Promotion recomputes and validates the exact
+preparation inside a serializable transaction, namespaces all work IDs by the
+preparation receipt, preserves the DAG and uses the existing scheduler's
+dependency, cost and ownership decisions. The same repository-row write lock
+serializes internal promotion and claims. Promotion is all-or-nothing and
+idempotent. Another factory preparation for the same repository name is
+conservatively rejected; this prototype has no retirement workflow.
+
+Claims revalidate the live independent approval and exact persisted revision
+inside their transaction. The stored serialized item and its indexed state,
+holder, lease timestamp and generation must agree. Compare-and-update of the
+generation prevents duplicate claims, and expired planning leases can be
+reclaimed with a strictly higher generation. Generic work/evidence persistence
+rejects the reserved factory namespace. These are internal planning leases,
+not runner activation or external-effect authority.
+
+No completion/landing transition is exposed yet: a bare landed state cannot
+unblock dependencies. The authenticated verifier and exact-head landing
+receipt must be connected before enabling that transition. A future worker
+must consume the generation fence in its durable effect admission, using
+the existing execution activation/epoch authority; read-only lease checks
+are not sufficient to dispatch. No agent runs, paid model grants, production
+effects or public routes are created. Legacy task scheduling and factory
+planning lease capacity are not yet unified. The original AgentVault migration
+history caveat remains; 032 is additive and candidate-local.
