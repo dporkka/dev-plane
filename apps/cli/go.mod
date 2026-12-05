@@ -9,7 +9,10 @@ require (
 	github.com/ai-dev-control-plane/verifier v0.0.0
 )
 
-require gopkg.in/yaml.v3 v3.0.1 // indirect
+require (
+	github.com/pelletier/go-toml/v2 v2.2.4
+	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
 
 replace (
 	github.com/ai-dev-control-plane/readiness => ../../packages/readiness
