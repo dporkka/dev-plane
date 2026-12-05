@@ -165,3 +165,77 @@ func TestDatabaseGenerationLedgerPersistence(t *testing.T) {
 		t.Fatal("corrupt ledger silently reset")
 	}
 }
+
+// Model the two persisted filesystem states at the interrupted-publication
+// boundaries. This is not a power-loss test or administrative recovery API.
+func TestDatabaseGenerationInterruptedPublication(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, pin := generationFixture(t, pub, priv, "100")
+	p := DatabaseGenerationPolicy{Source: s.manifest.Source, AuthorityKey: pub, MinimumGeneration: 100}
+	t.Run("committed state but sync error", func(t *testing.T) {
+		dir := t.TempDir()
+		if e := os.Chmod(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		failure := errors.New("fixture directory sync failure")
+		e := recordDatabaseGenerationWithSync(ctx, dir, s, pin, p, true, func(root *os.Root) error {
+			if _, e := root.Stat("current.json"); e != nil {
+				t.Fatal("record not yet published", e)
+			}
+			return failure
+		})
+		if !errors.Is(e, failure) {
+			t.Fatal("publication error not retained", e)
+		}
+		if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
+			t.Fatal("exact retry did not reconcile committed state", e)
+		}
+	})
+	t.Run("two-link interrupted initialization fails closed", func(t *testing.T) {
+		dir := t.TempDir()
+		if e := os.Chmod(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := InitializeDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
+			t.Fatal(e)
+		}
+		current, pending := filepath.Join(dir, "current.json"), filepath.Join(dir, ".pending-test-interrupted")
+		if e := os.Link(current, pending); e != nil {
+			t.Fatal(e)
+		}
+		before, e := os.ReadFile(current)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e == nil || e.Error() != "invalid generation ledger state" {
+			t.Fatal("interrupted two-link state was not rejected", e)
+		}
+		if e = AdvanceDatabaseGeneration(ctx, dir, s, pin, p); e == nil {
+			t.Fatal("advance bypassed interrupted state")
+		}
+		after, e := os.ReadFile(current)
+		if e != nil || !bytes.Equal(before, after) {
+			t.Fatal("persisted state changed", e)
+		}
+		a, e := os.Stat(current)
+		if e != nil {
+			t.Fatal(e)
+		}
+		b, e := os.Stat(pending)
+		if e != nil || !os.SameFile(a, b) {
+			t.Fatal("interrupted evidence not retained", e)
+		}
+		// This test owns the exact synthetic link; production recovery remains
+		// a trusted administrator operation with independent high-water evidence.
+		if e = os.Remove(pending); e != nil {
+			t.Fatal(e)
+		}
+		if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
+			t.Fatal("retry after fixture-only repair", e)
+		}
+	})
+}

@@ -63,6 +63,11 @@ func privateLedgerFile(info os.FileInfo, mode os.FileMode, regular bool) bool {
 }
 
 func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDatabaseSnapshot, pin DatabaseExecutionPin, p DatabaseGenerationPolicy, initialize bool) error {
+	return recordDatabaseGenerationWithSync(ctx, dir, s, pin, p, initialize, syncGenerationDirectory)
+}
+
+// The sync function permits deterministic filesystem-boundary fault tests.
+func recordDatabaseGenerationWithSync(ctx context.Context, dir string, s *PreparedDatabaseSnapshot, pin DatabaseExecutionPin, p DatabaseGenerationPolicy, initialize bool, syncDir func(*os.Root) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -161,7 +166,7 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 			if old != next {
 				return errors.New("conflicting database generation authorization")
 			}
-			if err = syncGenerationDirectory(root); err != nil {
+			if err = syncDir(root); err != nil {
 				return err
 			}
 			if err = ctx.Err(); err != nil {
@@ -225,7 +230,7 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 		}
 	}
 	pending = ""
-	if err = syncGenerationDirectory(root); err != nil {
+	if err = syncDir(root); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {

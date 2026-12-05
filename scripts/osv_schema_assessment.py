@@ -55,15 +55,27 @@ def strict_json(raw):
     return json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=unique_object, parse_constant=bad_constant)
 
 
+def schema_nodes(schema):
+    """Walk only standard Draft 2020-12 subschema locations, not instance data."""
+    if not isinstance(schema, dict):
+        return
+    yield schema
+    for key in ("$defs", "properties", "patternProperties", "dependentSchemas"):
+        for child in schema.get(key, {}).values():
+            yield from schema_nodes(child)
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        for child in schema.get(key, []):
+            yield from schema_nodes(child)
+    for key in ("not", "if", "then", "else", "items", "contains", "additionalProperties", "propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema"):
+        if key in schema:
+            yield from schema_nodes(schema[key])
+
+
 def check_refs(value):
-    if isinstance(value, dict):
-        for key, child in value.items():
-            if key in ("$ref", "$dynamicRef", "$recursiveRef") and (not isinstance(child, str) or not child.startswith("#")):
+    for node in schema_nodes(value):
+        for key in ("$ref", "$dynamicRef", "$recursiveRef"):
+            if key in node and (not isinstance(node[key], str) or not node[key].startswith("#")):
                 raise ValueError("nonlocal schema reference")
-            check_refs(child)
-    elif isinstance(value, list):
-        for child in value:
-            check_refs(child)
 
 
 def load_schema(path):
@@ -78,16 +90,7 @@ def load_schema(path):
     cls = validators.validator_for(schema)
     cls.check_schema(schema)
     checker = FormatChecker()
-    def required_formats(value):
-        if isinstance(value, dict):
-            for key, child in value.items():
-                if key == "format" and isinstance(child, str):
-                    yield child
-                yield from required_formats(child)
-        elif isinstance(value, list):
-            for child in value:
-                yield from required_formats(child)
-    missing = sorted(set(required_formats(schema)) - set(checker.checkers))
+    missing = sorted({node["format"] for node in schema_nodes(schema) if isinstance(node.get("format"), str)} - set(checker.checkers))
     if missing:
         raise ValueError("required format checker unavailable: " + ", ".join(missing))
     return cls(schema, format_checker=checker, registry=Registry())
@@ -144,7 +147,7 @@ def sync_directory(path):
         os.close(fd)
 
 
-def validate_shard(args):
+def compute_shard(args):
     archive, schema, out, binding, start, end, members = args
     validator = load_schema(schema)
     if format_environment(validator) != binding["format_environment"]:
@@ -178,7 +181,21 @@ def validate_shard(args):
             coverage.update(canonical([index, item.filename, hashlib.sha256(raw).hexdigest(), category]) + b"\n")
     receipt = {"binding": binding, "start": start, "end": end, "index_sha256": hash_value(members), "counts": counts, "first_error_categories": errors, "coverage_sha256": coverage.hexdigest()}
     receipt["receipt_sha256"] = hash_value(receipt)
+    return receipt
+
+
+def validate_shard(args):
+    receipt = compute_shard(args)
+    out, start, end = args[2], args[4], args[5]
     write_receipt(out / f"shard-{start:06d}-{end:06d}.json", receipt)
+    return start
+
+
+def replay_shard(args):
+    _, _, out, binding, start, end, members = args
+    expected = read_receipt(out / f"shard-{start:06d}-{end:06d}.json", binding, start, end, members)
+    if compute_shard(args) != expected:
+        raise ValueError(f"receipt replay mismatch: {start}-{end}")
     return start
 
 
@@ -195,13 +212,13 @@ def read_receipt(path, binding, start, end, members):
     hist = receipt["first_error_categories"]
     if not isinstance(counts, dict) or not isinstance(hist, dict) or any(type(v) is not int or v <= 0 for v in hist.values()) or sum(hist.values()) != counts.get("schema_invalid"):
         raise ValueError("invalid receipt diagnostic counts")
-    if (checksum != hash_value(receipt) or receipt.get("binding") != binding or receipt.get("start") != start or receipt.get("end") != end or receipt.get("index_sha256") != hash_value(members) or set(counts) != {"records", *CATEGORIES} or any(type(v) is not int or v < 0 for v in counts.values()) or counts["records"] != end - start or sum(counts[k] for k in CATEGORIES) != end - start):
+    if (type(receipt["start"]) is not int or type(receipt["end"]) is not int or checksum != hash_value(receipt) or receipt.get("binding") != binding or receipt.get("start") != start or receipt.get("end") != end or receipt.get("index_sha256") != hash_value(members) or set(counts) != {"records", *CATEGORIES} or any(type(v) is not int or v < 0 for v in counts.values()) or counts["records"] != end - start or sum(counts[k] for k in CATEGORIES) != end - start):
         raise ValueError(f"invalid receipt: {path.name}")
     receipt["receipt_sha256"] = checksum
     return receipt
 
 
-def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=8192, workers=4, max_shards=None):
+def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=8192, workers=4, max_shards=None, replay=False):
     if not 1 <= shard_size <= 16384 or not 1 <= workers <= 6 or (max_shards is not None and max_shards <= 0):
         raise ValueError("invalid assessment bounds")
     if digest(archive) != archive_sha256 or digest(schema) != schema_sha256:
@@ -244,8 +261,19 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
             receipts.append(receipt["receipt_sha256"])
             for key in counts:
                 counts[key] += receipt["counts"][key]
+    if replay:
+        work = [(archive, schema, out, binding, start, end, index[start:end]) for start, end in expected if (out / f"shard-{start:06d}-{end:06d}.json").exists()]
+        if workers == 1:
+            for item in work:
+                replay_shard(item)
+        else:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+                for _ in pool.map(replay_shard, work):
+                    pass
+        if digest(archive) != archive_sha256 or digest(schema) != schema_sha256:
+            raise ValueError("input changed during replay; quarantine receipts")
     sync_directory(out)
-    return {"binding": binding, "complete": len(receipts) == len(expected), "counts": counts, "completed_shards": len(receipts), "expected_shards": len(expected), "ordered_receipts_sha256": hash_value(receipts), "production_admitted": False}
+    return {"replayed": replay, "binding": binding, "complete": len(receipts) == len(expected), "counts": counts, "completed_shards": len(receipts), "expected_shards": len(expected), "ordered_receipts_sha256": hash_value(receipts), "production_admitted": False}
 
 
 def main():
@@ -258,8 +286,9 @@ def main():
     parser.add_argument("--shard-size", type=int, default=8192)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-shards", type=int)
+    parser.add_argument("--replay", action="store_true", help="recompute all retained receipt outcomes")
     args = parser.parse_args()
-    print(json.dumps(assess(args.archive, args.schema, args.archive_sha256, args.schema_sha256, args.out, shard_size=args.shard_size, workers=args.workers, max_shards=args.max_shards), indent=2, sort_keys=True))
+    print(json.dumps(assess(args.archive, args.schema, args.archive_sha256, args.schema_sha256, args.out, shard_size=args.shard_size, workers=args.workers, max_shards=args.max_shards, replay=args.replay), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

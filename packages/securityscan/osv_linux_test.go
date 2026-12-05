@@ -64,7 +64,7 @@ func TestOSVRealPinnedOfflineFixture(t *testing.T) {
 	for _, tc := range []struct {
 		mode, version string
 		findings      int
-	}{{"clean", "0.0.8", 0}, {"positive", "0.0.7", 1}, {"lower-boundary", "0.0.1", 1}, {"inside-range", "0.0.6", 1}, {"before-fixed-prerelease", "0.0.8-alpha.1", 1}, {"above-fixed", "0.0.9", 0}, {"later-major", "1.0.0", 0}} {
+	}{{"clean", "0.0.8", 0}, {"positive", "0.0.7", 1}, {"early-in-range", "0.0.1", 1}, {"inside-range", "0.0.6", 1}, {"before-fixed-prerelease", "0.0.8-alpha.1", 1}, {"above-fixed", "0.0.9", 0}, {"later-major", "1.0.0", 0}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			var b []byte
 			var e error

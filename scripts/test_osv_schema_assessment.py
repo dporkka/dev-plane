@@ -72,3 +72,70 @@ class AssessmentTests(unittest.TestCase):
             schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "format": "devplane-unavailable-test-format"}))
             with self.assertRaisesRegex(ValueError, "required format checker"):
                 load_schema(schema)
+
+    def test_schema_keywords_are_not_instance_data(self):
+        from osv_schema_assessment import load_schema
+        with tempfile.TemporaryDirectory() as td:
+            schema = Path(td) / "schema.json"
+            schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "const": {"format": "application-specific", "$ref": "literal value"}}))
+            self.assertTrue(load_schema(schema).is_valid({"format": "application-specific", "$ref": "literal value"}))
+            schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "$defs": {"nested": {"format": "unavailable-test-format"}}, "$ref": "#/$defs/nested"}))
+            with self.assertRaisesRegex(ValueError, "required format checker"):
+                load_schema(schema)
+
+    def test_strict_receipt_types_and_replay(self):
+        from osv_schema_assessment import assess, digest, hash_value
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td); schema = p / "schema.json"; archive = p / "records.zip"
+            schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"}))
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("a.json", "{}")
+            args = (archive, schema, digest(archive), digest(schema), p / "out")
+            assess(*args, workers=1)
+            receipt = next((p / "out").glob("shard-*.json")); original = json.loads(receipt.read_text())
+            for key, value in [("start", False), ("end", 1.0)]:
+                changed = dict(original); changed.pop("receipt_sha256"); changed[key] = value
+                changed["receipt_sha256"] = hash_value(changed); receipt.write_text(json.dumps(changed))
+                with self.assertRaisesRegex(ValueError, "invalid receipt"):
+                    assess(*args, workers=1)
+            changed = dict(original); changed.pop("receipt_sha256"); changed["coverage_sha256"] = "0" * 64
+            changed["receipt_sha256"] = hash_value(changed); receipt.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, "replay mismatch"):
+                assess(*args, workers=1, replay=True)
+            receipt.write_text(json.dumps(original)); self.assertTrue(assess(*args, workers=1, replay=True)["replayed"])
+
+    def test_resume_durability_and_environment(self):
+        from unittest.mock import patch
+        from osv_schema_assessment import assess, digest, sync_directory, format_environment
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td); schema = p / "schema.json"; archive = p / "records.zip"; out = p / "out"
+            schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema"}))
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("a.json", "{}")
+            args = (archive, schema, digest(archive), digest(schema), out)
+            assess(*args, workers=1)
+            def failing_sync(path):
+                if path == out:
+                    raise OSError("fixture output fsync failure")
+                sync_directory(path)
+            with patch("osv_schema_assessment.sync_directory", side_effect=failing_sync):
+                with self.assertRaisesRegex(OSError, "fixture output fsync failure"):
+                    assess(*args, workers=1)
+            def changed_env(validator):
+                value = format_environment(validator); value["python"] += " changed"; return value
+            with patch("osv_schema_assessment.format_environment", side_effect=changed_env):
+                with self.assertRaisesRegex(ValueError, "invalid receipt"):
+                    assess(*args, workers=1)
+
+    def test_real_required_uri_and_datetime_formats(self):
+        from jsonschema import FormatChecker
+        from osv_schema_assessment import load_schema
+        if not {"uri", "date-time"} <= set(FormatChecker().checkers):
+            self.skipTest("requires isolated strict-format research environment")
+        with tempfile.TemporaryDirectory() as td:
+            schema = Path(td) / "schema.json"
+            schema.write_text(json.dumps({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"url": {"format": "uri"}, "timestamp": {"format": "date-time"}}}))
+            validator = load_schema(schema)
+            self.assertTrue(validator.is_valid({"url": "https://example.invalid/path", "timestamp": "2026-12-05T00:00:00Z"}))
+            self.assertFalse(validator.is_valid({"url": "example.invalid/path", "timestamp": "2026-12-05T00:00:00Z"}))
+            self.assertFalse(validator.is_valid({"url": "https://example.invalid/path", "timestamp": "2026-02-30T00:00:00Z"}))
