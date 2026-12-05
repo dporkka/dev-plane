@@ -126,7 +126,8 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 		return err
 	}
 	current, err := root.OpenFile("current.json", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err == nil {
+	switch {
+	case err == nil:
 		ci, e := current.Stat()
 		if e != nil || !privateLedgerFile(ci, 0600, true) || ci.Size() > 8192 {
 			_ = current.Close()
@@ -166,9 +167,9 @@ func recordDatabaseGeneration(ctx context.Context, dir string, s *PreparedDataba
 			}
 			return s.verifyExecutionPin(pin, time.Now())
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	case !errors.Is(err, os.ErrNotExist):
 		return err
-	} else if !initialize {
+	case !initialize:
 		return errors.New("generation ledger missing; explicit bootstrap required")
 	}
 	raw, err := json.Marshal(next)

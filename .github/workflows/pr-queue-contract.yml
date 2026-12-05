@@ -12,6 +12,8 @@ on:
       - scripts/pr-queue-delivery.test.mjs
       - scripts/pr_queue_inventory.py
       - scripts/pr_queue_schedule.py
+      - scripts/pr_queue_controller.py
+      - scripts/pr_queue_evidence.py
       - scripts/test_pr_queue_inventory.py
       - scripts/test_pr_queue_schedule.py
       - 'scripts/test_pr_queue_*.py'
@@ -27,6 +29,8 @@ on:
       - scripts/pr-queue-delivery.test.mjs
       - scripts/pr_queue_inventory.py
       - scripts/pr_queue_schedule.py
+      - scripts/pr_queue_controller.py
+      - scripts/pr_queue_evidence.py
       - scripts/test_pr_queue_inventory.py
       - scripts/test_pr_queue_schedule.py
       - 'scripts/test_pr_queue_*.py'
