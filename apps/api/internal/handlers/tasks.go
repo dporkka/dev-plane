@@ -262,7 +262,7 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.logAgentVaultEvent(ctx, taskCreatedEvent(task, "web"))
+	h.logAgentVaultTaskCreated(ctx, task, "web")
 
 	respond.JSON(w, http.StatusCreated, task)
 }
