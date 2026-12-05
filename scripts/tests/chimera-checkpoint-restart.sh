@@ -26,7 +26,7 @@ container_created=true
 podman start "$name" >/dev/null
 ready() {
  for ((i=0;i<100;i++)); do
-  if podman exec "$name" pg_isready -U fixture -d worker_checkpoint_test >/dev/null 2>&1; then return 0; fi
+  if podman exec "$name" pg_isready -h 127.0.0.1 -U fixture -d worker_checkpoint_test >/dev/null 2>&1; then return 0; fi
   sleep .1
  done
  return 1
@@ -53,7 +53,7 @@ test -f "$work/committed"
 # Immediate database shutdown simulates a crash without tearing down the
 # isolated container's rootless TCP forwarding or its private data volume.
 podman exec --user postgres "$name" pg_ctl -D /var/lib/postgresql/data -m immediate -w stop
-if podman exec "$name" pg_isready -U fixture -d worker_checkpoint_test; then
+if podman exec "$name" pg_isready -h 127.0.0.1 -U fixture -d worker_checkpoint_test; then
  echo 'database unexpectedly accepting connections' >&2; exit 1
 fi
 podman exec --user postgres "$name" pg_ctl -D /var/lib/postgresql/data -l /tmp/checkpoint-restart.log -w start
