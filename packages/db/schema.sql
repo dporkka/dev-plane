@@ -826,3 +826,13 @@ CREATE TABLE IF NOT EXISTS worker_checkpoint_objects (
     reference TEXT NOT NULL CHECK (length(reference) BETWEEN 1 AND 1024),
     payload_hex TEXT NOT NULL CHECK (length(payload_hex) <= 8388608)
 );
+
+-- Terminal factory planning retirement custody
+CREATE TABLE IF NOT EXISTS factory_preparation_retirements (
+    id UUID PRIMARY KEY,
+    preparation_id UUID NOT NULL UNIQUE REFERENCES factory_execution_preparations(id),
+    revocation_id UUID NOT NULL UNIQUE REFERENCES factory_specification_reviews(id),
+    actor_id UUID NOT NULL REFERENCES users(id),
+    preview_sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);

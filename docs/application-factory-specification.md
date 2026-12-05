@@ -228,3 +228,25 @@ preparation retirement, and a full autonomous application pilot remain
 separate release requirements. Rollback of 033/034 drops evidence; preserve
 durable custody first. Original AgentVault migration 027 history collision
 remains a deployment reconciliation requirement.
+
+## Terminal planning preparation retirement
+
+Review approval/revocation, preparation and planning claims now acquire the
+same tenant-scoped repository row lock before authority reads. PostgreSQL
+serialization failures require a fresh transaction; they never authorize an
+effect. The lock is scoped to active tenant/repository and privileged actor.
+This does not serialize arbitrary external identity administration or worker
+execution, which remain separate authorities.
+
+Migration 038 adds an append-only-by-API retirement receipt for already-revoked,
+zero-spend planning preparations. The exact linked approval and revocation,
+preparation and preview digest and active administrative actor are rechecked in
+the transaction. Exact same-actor replay returns the original receipt.
+Historical work, leases, review, landing, checkpoint and effect evidence is
+retained; no new execution authority is granted. Retirement does not recycle
+capacity, terminate external processes or remove evidence. The existing
+repository-wide promotion exclusion remains until the legacy/factory capacity
+boundary and cancellation/retirement lifecycle are independently qualified.
+No public retirement route or live landing trust is wired. A DBA can still
+mutate these records; database role separation and custody are required for
+production. Rolling back 038 loses retirement evidence.
