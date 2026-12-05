@@ -142,6 +142,18 @@ func TestPrepareDatabaseSnapshot(t *testing.T) {
 				if !errors.Is(e, context.Canceled) {
 					t.Fatalf("cancellation during owned source closure: %v", e)
 				}
+				closeErrCtx, closeErrCancel := context.WithCancel(ctx)
+				defer closeErrCancel()
+				closeFailure := errors.New("fixture close failed")
+				ownedError := &closingDatabaseStream{Reader: bytes.NewReader(input), close: closeErrCancel, err: closeFailure}
+				closed, e = PrepareDatabaseSnapshotFromStream(closeErrCtx, dir, ownedError, raw, sig, p)
+				if closed != nil {
+					_ = closed.Close()
+					t.Fatal("canceled stream returned snapshot")
+				}
+				if !errors.Is(e, context.Canceled) || !errors.Is(e, closeFailure) {
+					t.Fatalf("both cancellation and close failure must survive: %v", e)
+				}
 				buf := make([]byte, len(input))
 				if _, e = s.ReadAt(buf, 0); e != nil || !bytes.Equal(buf, input) {
 					t.Fatal("snapshot bytes mismatch", e)
@@ -192,7 +204,7 @@ func TestOwnedDatabaseStreamCancellation(t *testing.T) {
 			now := time.Now().UTC()
 			expiry := now.Add(time.Minute)
 			if mode == "signed expiry" {
-				expiry = now.Add(300 * time.Millisecond)
+				expiry = now.Add(time.Second)
 			}
 			m := DatabaseSnapshotManifest{Version: 1, Source: "https://example.invalid/npm/all.zip", Generation: "fixture-stream", SHA256: hex.EncodeToString(h[:]), CompressedBytes: int64(b.Len()), ExpandedBytes: int64(len(body)), Records: 1, IssuedAt: now, ExpiresAt: expiry}
 			raw, e := json.Marshal(m)
@@ -201,19 +213,16 @@ func TestOwnedDatabaseStreamCancellation(t *testing.T) {
 			}
 			sig := ed25519.Sign(priv, append([]byte(databaseManifestDomain), raw...))
 			p := DatabaseSnapshotPolicy{Source: m.Source, PublicKey: pub, MaxCompressedBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxRecords: 10, MaxAge: time.Hour}
-			rd, wr, e := os.Pipe()
-			if e != nil {
-				t.Fatal(e)
-			}
-			defer func() { _ = rd.Close(); _ = wr.Close() }()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			dir := t.TempDir()
 			if e = os.Chmod(dir, 0700); e != nil {
 				t.Fatal(e)
 			}
-			started := make(chan struct{}, 4)
-			source := &notifyingDatabaseStream{ReadCloser: rd, started: started}
+			source := &blockingDatabaseStream{blocked: make(chan struct{}), released: make(chan struct{})}
+			if mode == "blocked EOF probe" {
+				source.data = bytes.NewReader(b.Bytes())
+			}
 			done := make(chan error, 1)
 			go func() {
 				s, e := PrepareDatabaseSnapshotFromStream(ctx, dir, source, raw, sig, p)
@@ -223,20 +232,11 @@ func TestOwnedDatabaseStreamCancellation(t *testing.T) {
 				done <- e
 			}()
 			select {
-			case <-started:
+			case <-source.blocked:
 			case <-time.After(3 * time.Second):
-				t.Fatal("source not read")
+				t.Fatal("targeted read not reached")
 			}
-			if mode == "blocked EOF probe" {
-				if _, e = wr.Write(b.Bytes()); e != nil {
-					t.Fatal(e)
-				}
-				select {
-				case <-started:
-				case <-time.After(3 * time.Second):
-					t.Fatal("EOF probe not reached")
-				}
-			}
+
 			if mode != "signed expiry" {
 				cancel()
 			}
@@ -256,26 +256,36 @@ func TestOwnedDatabaseStreamCancellation(t *testing.T) {
 			if e != nil || len(entries) != 0 {
 				t.Fatal("staging file leaked", e)
 			}
-			if _, e = rd.Stat(); e == nil {
-				t.Fatal("owned stream not closed")
+			select {
+			case <-source.released:
+			default:
+				t.Fatal("owned source not closed")
 			}
 		})
 	}
 }
 
-type notifyingDatabaseStream struct {
-	io.ReadCloser
-	started chan struct{}
+// The target read cannot complete until Close releases it. The EOF-probe
+// fixture first delivers exactly all payload bytes, irrespective of read sizes.
+type blockingDatabaseStream struct {
+	data              *bytes.Reader
+	blocked, released chan struct{}
 }
 
-func (r *notifyingDatabaseStream) Read(b []byte) (int, error) {
-	r.started <- struct{}{}
-	return r.ReadCloser.Read(b)
+func (r *blockingDatabaseStream) Read(b []byte) (int, error) {
+	if r.data != nil && r.data.Len() > 0 {
+		return r.data.Read(b)
+	}
+	close(r.blocked)
+	<-r.released
+	return 0, io.ErrClosedPipe
 }
+func (r *blockingDatabaseStream) Close() error { close(r.released); return nil }
 
 type closingDatabaseStream struct {
 	io.Reader
 	close func()
+	err   error
 }
 
-func (s *closingDatabaseStream) Close() error { s.close(); return nil }
+func (s *closingDatabaseStream) Close() error { s.close(); return s.err }

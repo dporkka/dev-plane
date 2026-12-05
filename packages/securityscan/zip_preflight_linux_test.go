@@ -180,19 +180,22 @@ func TestZIPExactExtentPartition(t *testing.T) {
 		t.Fatal(e)
 	}
 	raw := b.Bytes()
+	if e := preflightZIPDirectory(context.Background(), bytes.NewReader(raw), int64(len(raw)), 2); e != nil {
+		t.Fatalf("baseline rejected: %v", e)
+	}
 	c := int(binary.LittleEndian.Uint32(raw[len(raw)-6:]))
 	second := c + 46 + int(binary.LittleEndian.Uint16(raw[c+28:]))
 	x := bytes.Clone(raw)
 	binary.LittleEndian.PutUint32(x[second+42:], 0)
-	if e := preflightZIPDirectory(context.Background(), bytes.NewReader(x), int64(len(x)), 2); e == nil {
-		t.Fatal("identical local extent admitted")
+	if e := preflightZIPDirectory(context.Background(), bytes.NewReader(x), int64(len(x)), 2); e == nil || e.Error() != "ZIP local extents overlap or leave gaps" {
+		t.Fatalf("expected extent partition rejection: %v", e)
 	}
 	// Insert a one-byte gap immediately before the directory; all member headers and extents remain internally valid.
 	gap := append(bytes.Clone(raw[:c]), 0)
 	gap = append(gap, raw[c:]...)
 	binary.LittleEndian.PutUint32(gap[len(gap)-6:], uint32(c+1))
-	if e := preflightZIPDirectory(context.Background(), bytes.NewReader(gap), int64(len(gap)), 2); e == nil {
-		t.Fatal("unclaimed gap admitted")
+	if e := preflightZIPDirectory(context.Background(), bytes.NewReader(gap), int64(len(gap)), 2); e == nil || e.Error() != "ZIP local extents do not cover data region" {
+		t.Fatalf("expected data-region coverage rejection: %v", e)
 	}
 }
 

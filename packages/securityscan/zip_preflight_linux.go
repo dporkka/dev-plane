@@ -149,12 +149,12 @@ func preflightZIPDirectory(ctx context.Context, r io.ReaderAt, size int64, maxRe
 	var next uint64
 	for _, e := range extents {
 		if e.start != next || e.end <= e.start {
-			return bad
+			return errors.New("ZIP local extents overlap or leave gaps")
 		}
 		next = e.end
 	}
 	if next != offset {
-		return bad
+		return errors.New("ZIP local extents do not cover data region")
 	}
 	if actual != count {
 		return bad

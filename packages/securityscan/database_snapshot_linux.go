@@ -49,6 +49,7 @@ type PreparedDatabaseSnapshot struct {
 	file                *os.File
 	manifest            DatabaseSnapshotManifest
 	authorizationSHA256 string
+	authoritySHA256     string
 }
 
 func (s *PreparedDatabaseSnapshot) ReadAt(p []byte, off int64) (int, error) {
@@ -120,21 +121,15 @@ func PrepareDatabaseSnapshotFromStream(ctx context.Context, dir string, source i
 	}
 	closeSource := sync.OnceValue(source.Close)
 	result, err := prepareDatabaseSnapshot(ctx, dir, source, raw, signature, p, closeSource)
-	closeErr := closeSource()
+	err = errors.Join(err, closeSource(), ctx.Err())
+	if result != nil && !snapshotFresh(result.manifest, p, time.Now()) {
+		err = errors.Join(err, errors.New("database snapshot expired during source closure"))
+	}
 	if err != nil {
+		if result != nil {
+			err = errors.Join(err, result.Close())
+		}
 		return nil, err
-	}
-	if closeErr != nil {
-		_ = result.Close()
-		return nil, closeErr
-	}
-	if err = ctx.Err(); err != nil {
-		_ = result.Close()
-		return nil, err
-	}
-	if !snapshotFresh(result.manifest, p, time.Now()) {
-		_ = result.Close()
-		return nil, errors.New("database snapshot expired during source closure")
 	}
 	return result, nil
 }
@@ -153,6 +148,7 @@ func prepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 		return nil, errors.New("database snapshot signature mismatch")
 	}
 	authorization := DatabaseAuthorizationSHA256(raw, p.PublicKey)
+	authority := sha256.Sum256(p.PublicKey)
 	var m DatabaseSnapshotManifest
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return nil, e
@@ -259,5 +255,5 @@ func prepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 		return nil, errors.New("database snapshot expired during preparation")
 	}
 	success = true
-	return &PreparedDatabaseSnapshot{file: readOnly, manifest: m, authorizationSHA256: authorization}, nil
+	return &PreparedDatabaseSnapshot{file: readOnly, manifest: m, authorizationSHA256: authorization, authoritySHA256: hex.EncodeToString(authority[:])}, nil
 }

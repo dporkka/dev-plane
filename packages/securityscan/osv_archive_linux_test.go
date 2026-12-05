@@ -151,25 +151,38 @@ func TestOSVDeflateTrailingBytes(t *testing.T) {
 	if e = f.Close(); e != nil {
 		t.Fatal(e)
 	}
-	for _, trailing := range []bool{false, true} {
-		payload := bytes.Clone(compressed.Bytes())
-		if trailing {
-			payload = append(payload, 0, 0, 0)
-		}
-		var b bytes.Buffer
-		z := zip.NewWriter(&b)
-		w, e := z.CreateRaw(&zip.FileHeader{Name: "TEST-1.json", Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(body), CompressedSize64: uint64(len(payload)), UncompressedSize64: uint64(len(body))})
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, e = w.Write(payload); e != nil {
-			t.Fatal(e)
-		}
-		if e = z.Close(); e != nil {
-			t.Fatal(e)
-		}
-		if e = validateOSVDatabase(b.Bytes()); (e != nil) != trailing {
-			t.Fatalf("trailing %v: %v", trailing, e)
-		}
+	for _, mode := range []string{"valid", "buffered trailing", "unread trailing", "truncated", "wrong CRC", "expanded overflow"} {
+		t.Run(mode, func(t *testing.T) {
+			payload := bytes.Clone(compressed.Bytes())
+			crc := crc32.ChecksumIEEE(body)
+			expanded := uint64(len(body))
+			switch mode {
+			case "buffered trailing":
+				payload = append(payload, 0, 0, 0)
+			case "unread trailing":
+				payload = append(payload, make([]byte, 8192)...)
+			case "truncated":
+				payload = payload[:len(payload)-1]
+			case "wrong CRC":
+				crc ^= 1
+			case "expanded overflow":
+				expanded--
+			}
+			var b bytes.Buffer
+			z := zip.NewWriter(&b)
+			w, e := z.CreateRaw(&zip.FileHeader{Name: "TEST-1.json", Method: zip.Deflate, CRC32: crc, CompressedSize64: uint64(len(payload)), UncompressedSize64: expanded})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = w.Write(payload); e != nil {
+				t.Fatal(e)
+			}
+			if e = z.Close(); e != nil {
+				t.Fatal(e)
+			}
+			if e = validateOSVDatabase(b.Bytes()); (e == nil) != (mode == "valid") {
+				t.Fatalf("unexpected archive result: %v", e)
+			}
+		})
 	}
 }
