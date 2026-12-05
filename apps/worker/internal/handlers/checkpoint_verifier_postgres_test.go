@@ -14,6 +14,7 @@ import (
 	"github.com/lib/pq"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -108,7 +109,7 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"checkpoint_roles.sql", "checkpoint_service_roles.sql", "checkpoint_verifier_lock.sql"} {
+	for _, f := range []string{"checkpoint_roles.sql", "checkpoint_service_roles.sql", "checkpoint_verifier_lock.sql", "checkpoint_client_registry.sql"} {
 		script, err := os.ReadFile("../../../../packages/db/qualification/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -324,11 +325,210 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_checkpoint_evidence WHERE effect_id=$1", string(intent.ID)).Scan(&n); err != nil || n != 0 {
 		t.Fatal("invalid evidence", n, err)
 	}
-	if code, body, err := send(&cert, request); err != nil || code != 200 || body != "{\"replay\":false}\n" {
-		t.Fatal("commit", code, body, err)
+	// Host with the actual restricted verifier connection, not an owner login.
+	if err = checkpointHostDB(ctx, verifier); err != nil {
+		t.Fatal("verifier preflight", err)
+	}
+	if err = checkpointHostDB(ctx, worker); err == nil {
+		t.Fatal("worker passed host preflight")
+	}
+	if err = checkpointHostDB(ctx, db); err == nil {
+		t.Fatal("owner passed host preflight")
+	}
+	oldPin := sha256.Sum256(leaf.Raw)
+	nextPin := sha256.Sum256(other.Raw)
+	register := func(pin [32]byte) {
+		t.Helper()
+		if _, err = db.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(pin[:]), string(intent.ID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(oldPin)
+	// No application role may register a certificate.
+	if _, err = verifier.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(nextPin[:]), string(intent.ID)); err == nil {
+		t.Fatal("verifier self-provisioned certificate")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	hostCtx, stopHost := context.WithCancel(ctx)
+	defer stopHost()
+	hostDone := make(chan error, 1)
+	// Reuse httptest server's trusted loopback certificate; the dedicated
+	// service must use its own listener, TLS config and DB registry path.
+	go func() {
+		hostDone <- ServeCheckpointVerifier(hostCtx, listener, verifier, srv.TLS.Certificates[0], pool)
+	}()
+	hostSend := func(c *tls.Certificate, r checkpointVerifierRequest) (int, string, error) {
+		body, err := json.Marshal(r)
+		if err != nil {
+			return 0, "", err
+		}
+		transport := srv.Client().Transport.(*http.Transport).Clone()
+		defer transport.CloseIdleConnections()
+		if c != nil {
+			transport.TLSClientConfig.Certificates = []tls.Certificate{*c}
+		}
+		client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
+		resp, err := client.Post("https://"+listener.Addr().String()+checkpointVerifierPath, "application/json", bytes.NewReader(body))
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), err
+	}
+	// Submit through real TLS but deliberately do not read the response.
+	// Observe the durable commit from another connection, close the client
+	// socket, restart the hosting layer, then reconcile by exact replay.
+	rawRequest, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	cfg.Certificates = []tls.Certificate{cert}
+	wire, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", listener.Addr().String(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wire.Close() }()
+	req, err := http.NewRequest("POST", "https://"+listener.Addr().String()+checkpointVerifierPath, bytes.NewReader(rawRequest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Close = true
+	if err = req.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_checkpoint_evidence WHERE effect_id=$1", string(intent.ID)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("unacknowledged commit not observed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err = wire.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stopHost()
+	select {
+	case err = <-hostDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(12 * time.Second):
+		t.Fatal("first host failed shutdown")
+	}
+	listener, err = net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostCtx, stopHost = context.WithCancel(ctx)
+	defer stopHost()
+	hostDone = make(chan error, 1)
+	go func() {
+		hostDone <- ServeCheckpointVerifier(hostCtx, listener, verifier, srv.TLS.Certificates[0], pool)
+	}()
+	if code, body, err := hostSend(&cert, request); err != nil || code != 200 || body != "{\"replay\":true}\n" {
+		t.Fatal("restarted host replay", code, body, err)
 	}
 	if code, body, err := send(&cert, request); err != nil || code != 200 || body != "{\"replay\":true}\n" {
-		t.Fatal("replay", code, body, err)
+		t.Fatal("original verifier replay", code, body, err)
+	}
+
+	if code, _, err := hostSend(&unpinned, request); err != nil || code != 409 {
+		t.Fatal("unregistered certificate", code, err)
+	}
+	// Cert rotation is an owner-controlled new immutable registration,
+	// followed by irreversible revocation of the prior fingerprint.
+	register(nextPin)
+	certTx, err := verifier.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = certTx.Rollback() }()
+	if err = certTx.QueryRowContext(ctx, "SELECT devplane_checkpoint_lock_client($1::uuid,$2,$3,$4)", run, "fixture-owner", string(intent.ID), hex.EncodeToString(oldPin[:])).Scan(&expiry); err != nil || !expiry.Valid {
+		t.Fatal("certificate fence", err)
+	}
+	shortCert, cancelCert := context.WithTimeout(ctx, 150*time.Millisecond)
+	_, err = db.ExecContext(shortCert, "UPDATE devplane_checkpoint_clients SET revoked_at=clock_timestamp() WHERE cert_sha256=$1", hex.EncodeToString(oldPin[:]))
+	cancelCert()
+	if err == nil {
+		t.Fatal("certificate revoked through held fence")
+	}
+	if err = certTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE devplane_checkpoint_clients SET revoked_at=clock_timestamp() WHERE cert_sha256=$1", hex.EncodeToString(oldPin[:])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE devplane_checkpoint_clients SET revoked_at=NULL WHERE cert_sha256=$1", hex.EncodeToString(oldPin[:])); err == nil {
+		t.Fatal("certificate resurrected")
+	}
+	if code, _, err := hostSend(&cert, request); err != nil || code != 409 {
+		t.Fatal("revoked certificate", code, err)
+	}
+	if code, body, err := hostSend(&unpinned, request); err != nil || code != 200 || body != "{\"replay\":true}\n" {
+		t.Fatal("rotated certificate", code, body, err)
+	}
+	// Actual SQL function must fence tenant mapping revocation while a
+	// verifier transaction holds the authority lock.
+	held, err := verifier.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback() }()
+	if err = held.QueryRowContext(ctx, "SELECT devplane_checkpoint_lock_client($1::uuid,$2,$3,$4)", run, "fixture-owner", string(intent.ID), hex.EncodeToString(nextPin[:])).Scan(&expiry); err != nil || !expiry.Valid {
+		t.Fatal("mapping fence", err)
+	}
+	shortMap, cancelMap := context.WithTimeout(ctx, 150*time.Millisecond)
+	_, err = db.ExecContext(shortMap, "DELETE FROM devplane_checkpoint_service_tenants WHERE login_role='checkpoint_rpc_verifier'")
+	cancelMap()
+	if err == nil {
+		t.Fatal("mapping revoked through held fence")
+	}
+	if err = held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "DELETE FROM devplane_checkpoint_service_tenants WHERE login_role='checkpoint_rpc_verifier'"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, err := hostSend(&unpinned, request); err != nil || code != 409 {
+		t.Fatal("mapping revocation", code, err)
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO devplane_checkpoint_service_tenants(login_role,login_oid,organization_id) SELECT rolname,oid,'a0000000-0000-4000-8000-000000000001'::uuid FROM pg_roles WHERE rolname='checkpoint_rpc_verifier'"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, err := hostSend(&unpinned, request); err != nil || code != 200 {
+		t.Fatal("restored mapping", code, err)
+	}
+	// Disabling login invalidates the existing pooled session's authority too.
+	if _, err = db.ExecContext(ctx, "ALTER ROLE checkpoint_rpc_verifier NOLOGIN"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, err := hostSend(&unpinned, request); err != nil || code != 409 {
+		t.Fatal("disabled verifier login", code, err)
+	}
+	if _, err = db.ExecContext(ctx, "ALTER ROLE checkpoint_rpc_verifier LOGIN"); err != nil {
+		t.Fatal(err)
+	}
+	stopHost()
+	select {
+	case err = <-hostDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(12 * time.Second):
+		t.Fatal("host failed shutdown")
 	}
 	if _, err = db.ExecContext(ctx, "UPDATE worker_checkpoint_issuers SET revoked_at=clock_timestamp() WHERE run_id=$1 AND key_sha256=$2", run, keyID); err != nil {
 		t.Fatal(err)
