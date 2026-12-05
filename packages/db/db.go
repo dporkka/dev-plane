@@ -47,7 +47,7 @@ func (db *DB) RunMigrations(migrationsDir string) error {
 	return goose.Up(db.DB, migrationsDir)
 }
 
-// RunMigrationsDown rolls back all migrations (use with caution — mainly for testing).
+// RunMigrationsDown rolls back one migration (use with caution — mainly for testing).
 func (db *DB) RunMigrationsDown(migrationsDir string) error {
 	if err := CheckFactoryMigrationCustody(context.Background(), db.DB, db.Driver, migrationsDir); err != nil {
 		return err

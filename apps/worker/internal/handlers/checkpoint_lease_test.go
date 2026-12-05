@@ -108,6 +108,68 @@ func checkWorkerCheckpointLease(t *testing.T, db *sql.DB, runID string, migrated
 	if _, err := m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, make([]byte, 64), trust); err == nil || reads != 0 {
 		t.Fatal("bad signature accessed custody")
 	}
+	if migrated {
+		// Real PostgreSQL row-lock contention. A lease that was active
+		// before the wait must be rejected before opening custody.
+		db.SetMaxOpenConns(4)
+		if _, err := db.Exec("UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '1.5 seconds' WHERE id=$1", runID); err != nil {
+			t.Fatal(err)
+		}
+		blocker, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = blocker.Rollback() }()
+		var locked string
+		if err = blocker.QueryRowContext(ctx, "SELECT id FROM agent_runs WHERE id=$1 FOR UPDATE", runID).Scan(&locked); err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			_, e := m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, trust)
+			result <- e
+		}()
+		<-started
+		if _, err = blocker.ExecContext(ctx, "SELECT pg_sleep(1.8)"); err != nil {
+			t.Fatal(err)
+		}
+		if err = blocker.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err = <-result; !errors.Is(err, ErrRunLeaseUnavailable) || reads != 0 {
+			t.Fatalf("row-lock expiry not denied before custody: reads=%d error=%v", reads, err)
+		}
+	}
+	// A fixture deadline expires during actual custody verification. The
+	// resolver is read-only and the eventual insert must not commit.
+	if _, err := db.Exec("UPDATE agent_runs SET execution_lease_expires_at=$1 WHERE id=$2", time.Now().UTC().Add(1500*time.Millisecond), runID); err != nil {
+		t.Fatal(err)
+	}
+	slowTrust := func(ctx context.Context, tx *sql.Tx, s workerCheckpointScope) (workerCheckpointTrust, error) {
+		result, err := trust(ctx, tx, s)
+		if err != nil {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return workerCheckpointTrust{}, ctx.Err()
+		case <-time.After(1800 * time.Millisecond):
+		}
+		return result, nil
+	}
+	if _, err := m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, slowTrust); !errors.Is(err, ErrRunLeaseUnavailable) || reads != 1 {
+		t.Fatalf("deadline during custody not denied after verification: reads=%d error=%v", reads, err)
+	}
+	var expiredCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM worker_checkpoint_evidence").Scan(&expiredCount); err != nil || expiredCount != 0 {
+		t.Fatalf("expired evidence persisted: %d %v", expiredCount, err)
+	}
+	// Reset only this disposable fixture for the remaining successful/replay checks.
+	if _, err := db.Exec("UPDATE agent_runs SET execution_lease_expires_at=$1 WHERE id=$2", time.Now().UTC().Add(time.Minute), runID); err != nil {
+		t.Fatal(err)
+	}
 	if replay, err := m.recordWorkerCheckpoint(ctx, runID, "fixture-owner", receipt, sig, trust); err != nil || replay {
 		t.Fatal(replay, err)
 	}

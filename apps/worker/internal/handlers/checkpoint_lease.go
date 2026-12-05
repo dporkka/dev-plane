@@ -94,6 +94,13 @@ func (m *RunLeaseManager) recordWorkerCheckpoint(ctx context.Context, run, token
 	if err = buildrecipe.VerifyCheckpointFromCustody(ctx, trust.Recipe, r, trust.Intent, trust.Activation, trust.Policy, sig, trust.Custody); err != nil {
 		return false, err
 	}
+	current, err = m.checkpointDatabaseNow(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if !expiry.Time.After(current) {
+		return false, ErrRunLeaseUnavailable
+	}
 	keyHash := sha256.Sum256(trust.Policy.Key)
 	keyPin, sigHex := hex.EncodeToString(keyHash[:]), hex.EncodeToString(sig)
 	var oldRun, oldLease, oldRaw, oldSig, oldKey string
@@ -107,7 +114,7 @@ func (m *RunLeaseManager) recordWorkerCheckpoint(ctx context.Context, run, token
 		if !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO worker_checkpoint_evidence(effect_id,run_id,lease_sha256,receipt_payload,signature_hex,issuer_key_sha256,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)", string(r.Intent.ID), run, leasePin, string(raw), sigHex, keyPin, time.Now().UTC().Format(time.RFC3339Nano))
+		_, err = tx.ExecContext(ctx, "INSERT INTO worker_checkpoint_evidence(effect_id,run_id,lease_sha256,receipt_payload,signature_hex,issuer_key_sha256,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)", string(r.Intent.ID), run, leasePin, string(raw), sigHex, keyPin, current.UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return false, err
 		}

@@ -74,14 +74,14 @@ The API server automatically creates a SQLite database at `./data/dev.db` on sta
 
 ### Migration Management
 
-Migrations are located in `packages/db/migrations/` and use Goose:
+Migrations are located in `packages/db/migrations/` and use Goose through the shared custody guard. Do not use raw Goose up/down commands on existing databases; they bypass the guard. Status/version and migration file creation do not reconcile historical custody. Use an exclusive migration window and verified backups.
 
 ```bash
 # Apply all pending migrations
 make migrate
 
-# Rollback one migration (not exposed as a make target)
-goose -dir packages/db/migrations sqlite3 "$DATABASE_URL" down
+# Rollback one migration (destructive; preserve evidence first)
+make migrate-down
 
 # Create a new migration
 cd packages/db && goose -dir migrations create add_user_preferences sql
