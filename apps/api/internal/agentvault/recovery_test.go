@@ -41,26 +41,26 @@ func TestDeadLetterRecoveryRequiresLiveAuthorityAndAudit(t *testing.T) {
 	if _, err = db.Exec("UPDATE agentvault_outbox SET state='dead',attempts=5"); err != nil {
 		t.Fatal(err)
 	}
-	recover := func(b *Outbox, orgID string) error {
+	recoverReceipt := func(b *Outbox, orgID string) error {
 		return b.RecoverDeadLetter(t.Context(), taskID, actor, orgID, now)
 	}
-	if err = recover(box, org); !errors.Is(err, ErrRecoveryNotAdmitted) {
+	if err = recoverReceipt(box, org); !errors.Is(err, ErrRecoveryNotAdmitted) {
 		t.Fatalf("member admitted: %v", err)
 	}
 	if _, err = db.Exec("UPDATE users SET role='owner'"); err != nil {
 		t.Fatal(err)
 	}
-	if err = recover(box, projectB); !errors.Is(err, ErrRecoveryNotAdmitted) {
+	if err = recoverReceipt(box, projectB); !errors.Is(err, ErrRecoveryNotAdmitted) {
 		t.Fatalf("foreign org admitted: %v", err)
 	}
 	foreign := NewOutbox(db, NewScopedClient("http://127.0.0.1:2", "fixture-token", projectA, "factory"))
-	if err = recover(foreign, org); !errors.Is(err, ErrRecoveryNotAdmitted) {
+	if err = recoverReceipt(foreign, org); !errors.Is(err, ErrRecoveryNotAdmitted) {
 		t.Fatalf("foreign destination admitted: %v", err)
 	}
 	if _, err = db.Exec("ALTER TABLE audit_logs RENAME TO audit_hidden"); err != nil {
 		t.Fatal(err)
 	}
-	if err = recover(box, org); err == nil {
+	if err = recoverReceipt(box, org); err == nil {
 		t.Fatal("unaudited recovery succeeded")
 	}
 	var state string
@@ -70,14 +70,14 @@ func TestDeadLetterRecoveryRequiresLiveAuthorityAndAudit(t *testing.T) {
 	if _, err = db.Exec("ALTER TABLE audit_hidden RENAME TO audit_logs"); err != nil {
 		t.Fatal(err)
 	}
-	if err = recover(box, org); err != nil {
+	if err = recoverReceipt(box, org); err != nil {
 		t.Fatal(err)
 	}
 	var attempts int
 	if err = db.QueryRow("SELECT state, attempts FROM agentvault_outbox").Scan(&state, &attempts); err != nil || state != "pending" || attempts != 0 {
 		t.Fatalf("bad recovery %s %d %v", state, attempts, err)
 	}
-	if err = recover(box, org); !errors.Is(err, ErrRecoveryNotAdmitted) {
+	if err = recoverReceipt(box, org); !errors.Is(err, ErrRecoveryNotAdmitted) {
 		t.Fatalf("nondead row recovered: %v", err)
 	}
 	var n int

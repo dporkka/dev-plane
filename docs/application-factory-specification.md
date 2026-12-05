@@ -133,3 +133,25 @@ This is not a migration-history repair for a database that already applied
 AgentVault's original 027. Inspect deployment migration custody independently
 before any release. The guarded model route remains unactivated; no execution
 admission, claim or dispatch authority is granted by this convergence.
+
+## Privileged zero-spend execution preparation
+
+Migration 031 persists a single non-executable preparation receipt per draft.
+The internal preparation boundary requires an explicit owner/admin other than
+the creator, an independent approval by a still-active owner/admin of the
+owning tenant, an unrevoked exact specification revision, the exact persisted
+DAG, repository identity, and the exact digest of the recomputed scheduler
+preview (including base, configuration and task mappings). Preparation uses a
+serializable transaction; exact replay returns the same receipt and mismatched
+replay is rejected. Database-enforced monetary authority remains zero.
+
+The live check revalidates membership, review, revocation, revision, preview
+and receipt identity. It is not a claim token and must not be used as a
+check-then-dispatch authority. A future fenced claim transaction must include
+the same authority checks, dependency verification and actual repository and
+configuration provenance. There is no new public route, runnable work item,
+agent run, provider grant or dispatch side effect. No live adapters or legacy
+runner paths are activated. Positive spending remains forbidden.
+
+The PostgreSQL fixture applies migrations 001–031 and verifies concurrent
+preparation replay and privilege removal. No deployed schema is changed.

@@ -743,3 +743,15 @@ CREATE TABLE IF NOT EXISTS agentvault_outbox (
     lease_token TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_agentvault_outbox_due ON agentvault_outbox (destination_id, project_id, state, next_attempt, lease_until);
+
+-- Non-executable factory preparation receipts
+CREATE TABLE IF NOT EXISTS factory_execution_preparations (
+    id UUID PRIMARY KEY,
+    draft_id UUID NOT NULL UNIQUE REFERENCES factory_specification_drafts(id),
+    approval_id UUID NOT NULL REFERENCES factory_specification_reviews(id),
+    actor_id UUID NOT NULL REFERENCES users(id),
+    preview_sha256 TEXT NOT NULL,
+    preview_payload TEXT NOT NULL,
+    max_spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (max_spend_microusd = 0),
+    created_at TEXT NOT NULL
+);

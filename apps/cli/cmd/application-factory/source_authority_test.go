@@ -113,7 +113,7 @@ func TestSignedSourceExpiryStopsAcquisition(t *testing.T) {
 			t.Fatalf("unexpected API calls: %d", api.calls)
 		}
 		if !time.Now().Equal(expires) {
-			t.Fatalf("acquisition not bounded by signed deadline: %v", time.Now().Sub(expires))
+			t.Fatalf("acquisition not bounded by signed deadline: %v", time.Since(expires))
 		}
 		entries, err := os.ReadDir(parent)
 		if err != nil || len(entries) != 0 {
