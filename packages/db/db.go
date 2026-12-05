@@ -166,7 +166,7 @@ func (db *DB) WithTxOpts(ctx context.Context, opts *sql.TxOptions, fn TxFunc) er
 
 // Ping verifies the database connection is alive.
 func (db *DB) Ping(ctx context.Context) error {
-	return db.DB.PingContext(ctx)
+	return db.PingContext(ctx)
 }
 
 // Close closes the underlying database connection.
