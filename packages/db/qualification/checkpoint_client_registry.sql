@@ -26,23 +26,12 @@ REVOKE ALL ON FUNCTION public.devplane_checkpoint_client_revoke_only() FROM PUBL
 
 CREATE FUNCTION public.devplane_checkpoint_lock_client(target uuid,token text,effect text,pin text) RETURNS timestamptz
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE expiry timestamptz; cert_expiry timestamptz; mapped text;
+DECLARE expiry timestamptz; cert_expiry timestamptz;
 BEGIN
  expiry:=public.devplane_checkpoint_lock_run(target,token);
  IF expiry IS NULL THEN RETURN NULL; END IF;
- -- Fence owner-managed mapping removal and existing ownership changes
- -- against this transaction, not just the transaction-start visibility.
- SELECT m.login_role::text INTO mapped
- FROM public.devplane_checkpoint_service_tenants m
- JOIN pg_catalog.pg_roles r ON r.rolname=m.login_role AND r.oid=m.login_oid
- JOIN public.projects p ON p.organization_id=m.organization_id
- JOIN public.tasks t ON t.project_id=p.id
- JOIN public.agent_runs a ON a.task_id=t.id
- JOIN public.repositories repo ON repo.id=t.repository_id AND repo.project_id=p.id
- WHERE r.rolname=session_user AND r.rolcanlogin AND a.id=target
- AND p.deleted_at IS NULL AND t.deleted_at IS NULL
- FOR SHARE OF m,p,t,repo;
- IF mapped IS NULL THEN RETURN NULL; END IF;
+ -- Existing checkpoint_lock_run already fences the authenticated mapping
+ -- and the ownership chain under exact #424; do not duplicate that authority.
  SELECT c.valid_until INTO cert_expiry FROM public.devplane_checkpoint_clients c
  JOIN public.worker_checkpoint_admissions a ON a.effect_id=c.effect_id
  WHERE c.cert_sha256=pin AND c.effect_id=effect AND a.run_id=target

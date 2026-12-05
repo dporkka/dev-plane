@@ -52,3 +52,33 @@ reconfirmation. Independent review remains required. Existing native OS,
 Bubblewrap, packaging, bootstrap, licensing and benchmark lanes remain
 separate. Capacity metadata exceeds 95% of currently allocated Btrfs
 metadata; avoid large VM provisioning without explicit admission.
+
+## #422/#423 convergence and concurrent ownership qualification
+
+This validation-only union preserves #423 then #422 as ordered merge parents.
+The #423 exact admission RLS write constraint and both #420 review repairs
+remain unchanged. Hosted advisory run 47570653838 qualified exact #422;
+#423's requested independent review was rate-limited. No approval is implied.
+
+The original verifier lock allowed a concurrent owner to change the
+authenticated login's organization mapping while a verifier held the run
+lock. The actual non-superuser PostgreSQL 18.7 fixture reproduced this.
+The existing SECURITY DEFINER function now locks the visible login mapping,
+project, task and repository rows FOR SHARE after locking the run, and
+rechecks database time after these locks. A serializable transaction fails
+rather than authorizing a concurrently changed row. Four actual competing
+updates timed out while the verifier held its scope, and a committed
+mapping transfer denied the old tenant in a new transaction. A competing
+issuer revocation also timed out while the existing registry resolver held
+its shared lock; committed revocation denied subsequent HTTP replay.
+The actual mTLS commit/replay fixture passed on PostgreSQL 18.7.
+
+No new authority, migration, external dependency, broad verifier grant or
+production wiring is introduced. Role catalog changes, certificate pin
+rotation/revocation, tenant transfer semantics for historical evidence,
+independent admission/epoch issuance, lock ordering across all operational
+writers and strict commit-instant deadline guarantees require further
+review. Database ownership and DDL remain privileged. The SQL provisioning
+candidate is for fresh isolated qualification; it is not an in-place
+production upgrade script. Failed/aborted transactions must be retried only
+through existing authorized semantics, not by automatic external execution.

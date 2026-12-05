@@ -10,6 +10,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"github.com/lib/pq"
 	"io"
 	"math/big"
 	"net"
@@ -166,6 +168,85 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	}
 	if err = verifier.QueryRowContext(ctx, "SELECT execution_lease_token FROM agent_runs WHERE id=$1", run).Scan(new(string)); err == nil {
 		t.Fatal("verifier has broad run access")
+	}
+	// A verifier transaction must fence the existing tenant mapping and
+	// run ownership chain, not only observe them in a serializable snapshot.
+	scopeTx, err := verifier.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = scopeTx.Rollback() }()
+	expiry, err = lockVerifierCheckpointRun(ctx, scopeTx, run, "fixture-owner")
+	if err != nil || !expiry.Valid {
+		t.Fatal("scope lock", expiry, err)
+	}
+	for _, q := range []string{
+		"UPDATE devplane_checkpoint_service_tenants SET organization_id='b0000000-0000-4000-8000-000000000001' WHERE login_role='checkpoint_rpc_verifier'",
+		"UPDATE projects SET organization_id='b0000000-0000-4000-8000-000000000001' WHERE id='a0000000-0000-4000-8000-000000000003'",
+		"UPDATE tasks SET deleted_at=clock_timestamp() WHERE id='a0000000-0000-4000-8000-000000000005'",
+		"UPDATE repositories SET name='changed' WHERE id='a0000000-0000-4000-8000-000000000004'",
+	} {
+		change, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = change.ExecContext(ctx, "SET LOCAL lock_timeout='100ms'"); err != nil {
+			_ = change.Rollback()
+			t.Fatal(err)
+		}
+		_, err = change.ExecContext(ctx, q)
+		_ = change.Rollback()
+		var pe *pq.Error
+		if !errors.As(err, &pe) || pe.Code != "55P03" {
+			t.Fatalf("ownership change was not fenced: %s: %v", q, err)
+		}
+	}
+	if err = scopeTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	// A committed mapping transfer must deny the old tenant immediately.
+	if _, err = db.ExecContext(ctx, "UPDATE devplane_checkpoint_service_tenants SET organization_id='b0000000-0000-4000-8000-000000000001' WHERE login_role='checkpoint_rpc_verifier'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = verifier.QueryRowContext(ctx, "SELECT public.devplane_checkpoint_lock_run($1::uuid,$2)", run, "fixture-owner").Scan(&expiry); err != nil || expiry.Valid {
+		t.Fatal("reassigned verifier retained access", expiry, err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE devplane_checkpoint_service_tenants SET organization_id='a0000000-0000-4000-8000-000000000001' WHERE login_role='checkpoint_rpc_verifier'"); err != nil {
+		t.Fatal(err)
+	}
+	// A real issuer revocation must wait for the existing resolver's
+	// shared lock. Roll back the attempted mutation; the final HTTP
+	// revocation test below checks committed revocation.
+	issuerTx, err := verifier.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = issuerTx.Rollback() }()
+	expiry, err = lockVerifierCheckpointRun(ctx, issuerTx, run, "fixture-owner")
+	if err != nil || !expiry.Valid {
+		t.Fatal("issuer lock", expiry, err)
+	}
+	if _, err = resolvePostgresWorkerCheckpoint(ctx, issuerTx, workerCheckpointScope{RunID: run, LeaseSHA256: hex.EncodeToString(tokenSum[:]), EffectID: string(intent.ID)}); err != nil {
+		t.Fatal(err)
+	}
+	revokeTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = revokeTx.Rollback() }()
+	if _, err = revokeTx.ExecContext(ctx, "SET LOCAL lock_timeout='100ms'"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = revokeTx.ExecContext(ctx, "UPDATE worker_checkpoint_issuers SET revoked_at=clock_timestamp() WHERE run_id=$1 AND key_sha256=$2", run, keyID)
+	var revokeErr *pq.Error
+	if !errors.As(err, &revokeErr) || revokeErr.Code != "55P03" {
+		t.Fatal("concurrent revocation not fenced", err)
+	}
+	if err = revokeTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = issuerTx.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 	cert, leaf := checkpointClientCert(t, 1)
 	unpinned, other := checkpointClientCert(t, 2)

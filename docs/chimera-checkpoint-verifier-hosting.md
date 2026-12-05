@@ -2,7 +2,11 @@
 
 Exact #422 and #423 are ordered parents of the convergence commit
 05a10cc51bc44da3c1d0687bc6052e5da8f754cb. All predecessors and evidence
-manifests remain intact. #423 retains the independently reviewed lease
+manifests remain intact. The second ordered convergence retains the local
+hosting candidate and exact #424 e1561793cc3125fa29861e60a3878809c8c1a72d.
+#424 fences the existing tenant mapping and ownership chain in the narrow
+run-lock function; the new client lock delegates to it rather than repeating
+that authorization query. #423 retains the independently reviewed lease
 boundary repairs and exact-admission RLS insertion policy. The #422
 hosted stacked qualification completed successfully (47570653838).
 An exact-head Codex review was blocked by its unavailable credential;
