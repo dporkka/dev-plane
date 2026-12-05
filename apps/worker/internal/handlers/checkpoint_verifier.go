@@ -80,15 +80,10 @@ func newRegistryCheckpointVerifierHandler(db *sql.DB) http.Handler {
 	return newCheckpointVerifierTransport(func([32]byte, string) int { return 0 }, func(ctx context.Context, r checkpointVerifierRequest) (bool, error) {
 		lock := func(ctx context.Context, tx *sql.Tx, run, token string) (sql.NullTime, error) {
 			var expiry sql.NullTime
-			err := tx.QueryRowContext(ctx, "SELECT public.devplane_checkpoint_lock_client($1::uuid,$2,$3,$4)", run, token, string(r.Receipt.Intent.ID), hex.EncodeToString(r.peerPin[:])).Scan(&expiry)
-			if err == nil && expiry.Valid {
-				if r.peerExpiry.IsZero() {
-					return sql.NullTime{}, ErrRunLeaseUnavailable
-				}
-				if r.peerExpiry.Before(expiry.Time) {
-					expiry.Time = r.peerExpiry
-				}
+			if r.peerExpiry.IsZero() {
+				return sql.NullTime{}, ErrRunLeaseUnavailable
 			}
+			err := tx.QueryRowContext(ctx, "SELECT public.devplane_checkpoint_arm_client($1::uuid,$2,$3,$4,$5)", run, token, string(r.Receipt.Intent.ID), hex.EncodeToString(r.peerPin[:]), r.peerExpiry).Scan(&expiry)
 			return expiry, err
 		}
 		return m.recordWorkerCheckpointWithLock(ctx, r.RunID, r.LeaseToken, r.Receipt, r.Signature, resolvePostgresWorkerCheckpoint, lock)

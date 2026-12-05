@@ -47,7 +47,7 @@ func checkpointClientCert(t *testing.T, serial int64) (tls.Certificate, *x509.Ce
 }
 
 // The fixture CA is deliberately ephemeral and independent of the verifier.
-func checkpointFixtureCA(t *testing.T) (*x509.Certificate, func(int64) (tls.Certificate, *x509.Certificate)) {
+func checkpointFixtureCA(t *testing.T) (*x509.Certificate, func(int64, time.Duration) (tls.Certificate, *x509.Certificate)) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -62,13 +62,13 @@ func checkpointFixtureCA(t *testing.T) (*x509.Certificate, func(int64) (tls.Cert
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ca, func(serial int64) (tls.Certificate, *x509.Certificate) {
+	return ca, func(serial int64, lifetime time.Duration) (tls.Certificate, *x509.Certificate) {
 		t.Helper()
 		pub, key, err := ed25519.GenerateKey(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(5 * time.Minute), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+		leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(lifetime), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
 		raw, err := x509.CreateCertificate(nil, leafTmpl, ca, pub, priv)
 		if err != nil {
 			t.Fatal(err)
@@ -96,7 +96,7 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	const run = "a0000000-0000-4000-8000-000000000006"
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	var name string
 	if err = db.QueryRowContext(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "worker_checkpoint_test" {
@@ -145,7 +145,7 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"checkpoint_roles.sql", "checkpoint_service_roles.sql", "checkpoint_verifier_lock.sql", "checkpoint_client_registry.sql"} {
+	for _, f := range []string{"checkpoint_roles.sql", "checkpoint_service_roles.sql", "checkpoint_verifier_lock.sql", "checkpoint_client_registry.sql", "checkpoint_commit_deadline.sql"} {
 		script, err := os.ReadFile("../../../../packages/db/qualification/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -285,9 +285,9 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	ca, issue := checkpointFixtureCA(t)
-	cert, leaf := issue(1)
-	unpinned, other := issue(2)
-	expired, expiredLeaf := issue(3)
+	cert, leaf := issue(1, 5*time.Minute)
+	unpinned, other := issue(2, 5*time.Minute)
+	expired, expiredLeaf := issue(3, 5*time.Minute)
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
 	h, err := NewCheckpointVerifierHandler(verifier, map[[32]byte]string{sha256.Sum256(leaf.Raw): run})
@@ -413,7 +413,7 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_objects(effect_id,reference,payload_hex) VALUES($1,$2,$3)", string(ackIntent.ID), "verifier-ack-artifact", hex.EncodeToString(data)); err != nil {
 		t.Fatal(err)
 	}
-	ackCert, ackLeaf := issue(4)
+	ackCert, ackLeaf := issue(4, 5*time.Minute)
 	ackPin := sha256.Sum256(ackLeaf.Raw)
 	if _, err = db.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(ackPin[:]), string(ackIntent.ID)); err != nil {
 		t.Fatal(err)
@@ -506,102 +506,147 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 		t.Fatal("ambiguous commit evidence count", n, err)
 	}
 	t.Log("PostgreSQL COMMIT CommandComplete dropped; durable exact receipt replayed once")
-	// Characterize the current deadline gap on a separate admitted effect.
-	// The database clock, not the test host wall clock, gates delayed COMMIT.
-	lateIntent, err := buildrecipe.NewCheckpointIntent(recipe, "build", "app", pin, a, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lateEffect, err := execution.NewEffectReceipt(lateIntent, "fixture", "verifier-late-artifact", data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lateReceipt := receipt
-	lateReceipt.Intent = lateIntent
-	lateReceipt.Effect = lateEffect
-	lateMsg, err := lateReceipt.SigningBytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	lateJSON, err := json.Marshal(lateIntent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_admissions(effect_id,run_id,lease_sha256,key_sha256,recipe_payload,intent_payload) VALUES($1,$2,$3,$4,$5,$6)", string(lateIntent.ID), run, hex.EncodeToString(tokenSum[:]), keyID, string(recipeJSON), string(lateJSON)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_objects(effect_id,reference,payload_hex) VALUES($1,$2,$3)", string(lateIntent.ID), "verifier-late-artifact", hex.EncodeToString(data)); err != nil {
-		t.Fatal(err)
-	}
-	lateCert, lateLeaf := issue(5)
-	latePin := sha256.Sum256(lateLeaf.Raw)
-	if _, err = db.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(latePin[:]), string(lateIntent.ID)); err != nil {
-		t.Fatal(err)
-	}
-	var leaseDeadline time.Time
-	if err = db.QueryRowContext(ctx, "UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '2 seconds' WHERE id=$1 RETURNING execution_lease_expires_at", run).Scan(&leaseDeadline); err != nil {
-		t.Fatal(err)
-	}
-	reached := make(chan struct{}, 1)
-	lateDB, lateDone := checkpointFrontendCommit(ctx, t, u, func() (bool, error) {
-		// Once COMMIT is intercepted, the final application clock check has
-		// already succeeded. Wait for actual lease expiry in PostgreSQL.
-		until := time.Now().Add(3 * time.Second)
-		for {
-			var expired bool
-			if err := db.QueryRowContext(ctx, "SELECT clock_timestamp()>=$1", leaseDeadline).Scan(&expired); err != nil {
-				return false, err
-			}
-			if expired {
-				reached <- struct{}{}
-				return true, nil
-			}
-			if time.Now().After(until) {
-				return false, errors.New("fixture lease did not expire")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	})
-	lateServer := httptest.NewUnstartedServer(newRegistryCheckpointVerifierHandler(lateDB))
-	lateServer.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
-	lateServer.StartTLS()
-	defer lateServer.Close()
-	ackCert = lateCert
-	ackRequest = checkpointVerifierRequest{RunID: run, LeaseToken: "fixture-owner", Receipt: lateReceipt, Signature: ed25519.Sign(priv, lateMsg)}
-	lateCode, _, err := sendAck(lateServer)
-	if err != nil {
-		t.Fatal("late commit transport", err)
-	}
-	select {
-	case <-reached:
-	case <-ctx.Done():
-		t.Fatal("COMMIT not delayed beyond actual lease deadline")
-	}
-	if err = lateDB.Close(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err = <-lateDone:
+	// Separate fresh effects test all four independently limiting deadlines.
+	// A fifth case exercises a replay, which must also arm the deferred fence.
+	for idx, mode := range []string{"lease", "registration", "issuer", "leaf", "replay"} {
+		lateIntent, err := buildrecipe.NewCheckpointIntent(recipe, "build", "app", pin, a, uint32(10+idx))
 		if err != nil {
-			t.Fatal("late relay", err)
+			t.Fatal(err)
 		}
-	case <-ctx.Done():
-		t.Fatal("late relay incomplete")
+		lateEffect, err := execution.NewEffectReceipt(lateIntent, "fixture", "verifier-late-artifact", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lateReceipt := receipt
+		lateReceipt.Intent = lateIntent
+		lateReceipt.Effect = lateEffect
+		latePriv := priv
+		lateKeyID := keyID
+		var limit time.Time
+		if mode == "issuer" {
+			pub, key, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			latePriv = key
+			sum := sha256.Sum256(pub)
+			lateKeyID = hex.EncodeToString(sum[:])
+			if err = db.QueryRowContext(ctx, "INSERT INTO worker_checkpoint_issuers(run_id,key_sha256,provider,key_hex,max_artifact_bytes,valid_until) VALUES($1,$2,$3,$4,1024,clock_timestamp()+interval '3 seconds') RETURNING valid_until", run, lateKeyID, "fixture", hex.EncodeToString(pub)).Scan(&limit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if mode == "replay" {
+			lateIntent = ackIntent
+			lateReceipt = ackReceipt
+		} else {
+			lateJSON, err := json.Marshal(lateIntent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_admissions(effect_id,run_id,lease_sha256,key_sha256,recipe_payload,intent_payload) VALUES($1,$2,$3,$4,$5,$6)", string(lateIntent.ID), run, hex.EncodeToString(tokenSum[:]), lateKeyID, string(recipeJSON), string(lateJSON)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_objects(effect_id,reference,payload_hex) VALUES($1,$2,$3)", string(lateIntent.ID), "verifier-late-artifact", hex.EncodeToString(data)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lateMsg, err := lateReceipt.SigningBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lifetime := 5 * time.Minute
+		if mode == "leaf" {
+			lifetime = 3 * time.Second
+		}
+		lateCert, lateLeaf := issue(int64(10+idx), lifetime)
+		latePin := sha256.Sum256(lateLeaf.Raw)
+		var registration time.Time
+		seconds := 60
+		if mode == "registration" || mode == "replay" {
+			seconds = 3
+		}
+		if err = db.QueryRowContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+$3*interval '1 second') RETURNING valid_until", hex.EncodeToString(latePin[:]), string(lateIntent.ID), seconds).Scan(&registration); err != nil {
+			t.Fatal(err)
+		}
+		switch mode {
+		case "lease":
+			if err = db.QueryRowContext(ctx, "UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '3 seconds' WHERE id=$1 RETURNING execution_lease_expires_at", run).Scan(&limit); err != nil {
+				t.Fatal(err)
+			}
+		case "registration", "replay":
+			limit = registration
+		case "leaf":
+			limit = lateLeaf.NotAfter
+		}
+		reached := make(chan struct{}, 1)
+		lateDB, lateDone := checkpointFrontendCommit(ctx, t, u, func() (bool, error) {
+			until := time.Now().Add(4 * time.Second)
+			for {
+				var expired bool
+				if err := db.QueryRowContext(ctx, "SELECT clock_timestamp()>=$1", limit).Scan(&expired); err != nil {
+					return false, err
+				}
+				if expired {
+					reached <- struct{}{}
+					return true, nil
+				}
+				if time.Now().After(until) {
+					return false, errors.New("fixture deadline did not expire")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+		lateServer := httptest.NewUnstartedServer(newRegistryCheckpointVerifierHandler(lateDB))
+		lateServer.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
+		lateServer.StartTLS()
+		defer lateServer.Close()
+		ackCert = lateCert
+		ackRequest = checkpointVerifierRequest{RunID: run, LeaseToken: "fixture-owner", Receipt: lateReceipt, Signature: ed25519.Sign(latePriv, lateMsg)}
+		lateCode, _, err := sendAck(lateServer)
+		if err != nil {
+			t.Fatal(mode, "late commit transport", err)
+		}
+		select {
+		case <-reached:
+		case <-ctx.Done():
+			t.Fatal(mode, "COMMIT not delayed beyond deadline")
+		}
+		if err = lateDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err = <-lateDone:
+			if err != nil {
+				t.Fatal(mode, "late relay", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("late relay incomplete")
+		}
+		expected := 0
+		if mode == "replay" {
+			expected = 1
+		}
+		if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_checkpoint_evidence WHERE effect_id=$1", string(lateIntent.ID)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if lateCode != 409 || n != expected {
+			t.Fatal("strict transaction-end deadline violated", mode, lateCode, n)
+		}
+		t.Logf("delayed COMMIT rejected: %s, evidence count %d", mode, n)
+		if mode == "lease" {
+			if _, err = db.ExecContext(ctx, "UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '2 minutes' WHERE id=$1", run); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_checkpoint_evidence WHERE effect_id=$1", string(lateIntent.ID)).Scan(&n); err != nil {
-		t.Fatal(err)
+	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM devplane_checkpoint_commit_fences").Scan(&n); err != nil || n != 0 {
+		t.Fatal("durable fence residue", n, err)
 	}
-	// Deliberate characterization, not a safety assertion. A later fix may
-	// reject the late commit; record the observed outcome explicitly.
-	if lateCode == 200 && n == 1 {
-		t.Log("KNOWN GAP: COMMIT accepted after authoritative lease expiry")
-	} else if lateCode == 409 && n == 0 {
-		t.Log("late COMMIT rejected with no evidence")
-	} else {
-		t.Fatal("inconsistent late COMMIT outcome", lateCode, n)
+	if err = verifier.QueryRowContext(ctx, "SELECT count(*) FROM devplane_checkpoint_commit_fences").Scan(&n); err == nil {
+		t.Fatal("verifier can read private fences")
 	}
-	if _, err = db.ExecContext(ctx, "UPDATE agent_runs SET execution_lease_expires_at=clock_timestamp()+interval '2 minutes' WHERE id=$1", run); err != nil {
-		t.Fatal(err)
+	if _, err = verifier.ExecContext(ctx, "DELETE FROM devplane_checkpoint_commit_fences"); err == nil {
+		t.Fatal("verifier can delete private fences")
 	}
 
 	crashAddress, crash := startCheckpointCrashChild(ctx, t, u, srv.TLS.Certificates[0], ca)

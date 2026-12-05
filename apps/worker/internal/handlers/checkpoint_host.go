@@ -91,7 +91,7 @@ func checkpointHostDB(ctx context.Context, db *sql.DB) error {
  AND NOT has_table_privilege(session_user,'public.worker_checkpoint_admissions','INSERT')
  AND NOT has_table_privilege(session_user,'public.worker_checkpoint_objects','INSERT')
  AND has_table_privilege(session_user,'public.worker_checkpoint_evidence','INSERT')
- AND has_function_privilege(session_user,'public.devplane_checkpoint_lock_client(uuid,text,text,text)','EXECUTE')
+ AND has_function_privilege(session_user,'public.devplane_checkpoint_arm_client(uuid,text,text,text,timestamptz)','EXECUTE')
  FROM pg_catalog.pg_roles WHERE rolname=session_user`).Scan(&ok)
 	if err != nil || !ok {
 		return ErrRunLeaseUnavailable
