@@ -385,6 +385,91 @@ func TestCheckpointVerifierPostgres(t *testing.T) {
 	if _, err = verifier.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(nextPin[:]), string(intent.ID)); err == nil {
 		t.Fatal("verifier self-provisioned certificate")
 	}
+	// Use a separate admitted effect for a real driver-level lost COMMIT
+	// response. Keep the original effect untouched for the SIGKILL/WAL lane.
+	ackIntent, err := buildrecipe.NewCheckpointIntent(recipe, "build", "app", pin, a, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ackEffect, err := execution.NewEffectReceipt(ackIntent, "fixture", "verifier-ack-artifact", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ackReceipt := receipt
+	ackReceipt.Intent = ackIntent
+	ackReceipt.Effect = ackEffect
+	ackMsg, err := ackReceipt.SigningBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ackSig := ed25519.Sign(priv, ackMsg)
+	ackIntentJSON, err := json.Marshal(ackIntent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_admissions(effect_id,run_id,lease_sha256,key_sha256,recipe_payload,intent_payload) VALUES($1,$2,$3,$4,$5,$6)", string(ackIntent.ID), run, hex.EncodeToString(tokenSum[:]), keyID, string(recipeJSON), string(ackIntentJSON)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO worker_checkpoint_objects(effect_id,reference,payload_hex) VALUES($1,$2,$3)", string(ackIntent.ID), "verifier-ack-artifact", hex.EncodeToString(data)); err != nil {
+		t.Fatal(err)
+	}
+	ackCert, ackLeaf := issue(4)
+	ackPin := sha256.Sum256(ackLeaf.Raw)
+	if _, err = db.ExecContext(ctx, "INSERT INTO devplane_checkpoint_clients(cert_sha256,effect_id,valid_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')", hex.EncodeToString(ackPin[:]), string(ackIntent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	ackDB, dropped := checkpointDropCommitAck(ctx, t, u)
+	ackServer := httptest.NewUnstartedServer(newRegistryCheckpointVerifierHandler(ackDB))
+	ackServer.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
+	ackServer.StartTLS()
+	defer ackServer.Close()
+	ackRequest := checkpointVerifierRequest{RunID: run, LeaseToken: "fixture-owner", Receipt: ackReceipt, Signature: ackSig}
+	sendAck := func(server *httptest.Server) (int, string, error) {
+		body, err := json.Marshal(ackRequest)
+		if err != nil {
+			return 0, "", err
+		}
+		transport := server.Client().Transport.(*http.Transport).Clone()
+		defer transport.CloseIdleConnections()
+		transport.TLSClientConfig.Certificates = []tls.Certificate{ackCert}
+		resp, err := (&http.Client{Transport: transport, Timeout: 8 * time.Second}).Post(server.URL+checkpointVerifierPath, "application/json", bytes.NewReader(body))
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), err
+	}
+	if code, _, err := sendAck(ackServer); err != nil || code != 409 {
+		t.Fatal("lost COMMIT acknowledgement not rejected", code, err)
+	}
+	select {
+	case err = <-dropped:
+		if err != nil {
+			t.Fatal("relay did not observe COMMIT", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("relay did not complete")
+	}
+	var ackRaw, ackSigHex string
+	if err = db.QueryRowContext(ctx, "SELECT receipt_payload,signature_hex FROM worker_checkpoint_evidence WHERE effect_id=$1", string(ackIntent.ID)).Scan(&ackRaw, &ackSigHex); err != nil {
+		t.Fatal(err)
+	}
+	expectedAck, err := json.Marshal(ackReceipt)
+	if err != nil || ackRaw != string(expectedAck) || ackSigHex != hex.EncodeToString(ackSig) {
+		t.Fatal("lost acknowledgement durable receipt mismatch", err)
+	}
+	reconciler := httptest.NewUnstartedServer(newRegistryCheckpointVerifierHandler(verifier))
+	reconciler.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
+	reconciler.StartTLS()
+	defer reconciler.Close()
+	if code, body, err := sendAck(reconciler); err != nil || code != 200 || body != "{\"replay\":true}\n" {
+		t.Fatal("driver acknowledgement reconciliation", code, body, err)
+	}
+	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_checkpoint_evidence WHERE effect_id=$1", string(ackIntent.ID)).Scan(&n); err != nil || n != 1 {
+		t.Fatal("ambiguous commit evidence count", n, err)
+	}
+	t.Log("PostgreSQL COMMIT CommandComplete dropped; durable exact receipt replayed once")
 	crashAddress, crash := startCheckpointCrashChild(ctx, t, u, srv.TLS.Certificates[0], ca)
 	var listener net.Listener
 	var stopHost context.CancelFunc
