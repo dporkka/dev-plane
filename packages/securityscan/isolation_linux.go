@@ -93,6 +93,8 @@ type isolatedScannerPolicy struct {
 	OSVNPMDatabase       []byte
 	OSVNPMDatabaseSHA256 string
 	AllowOSVNPMFindings  bool
+	PreparedOSVDatabase  *PreparedDatabaseSnapshot
+	PreparedOSVPin       DatabaseExecutionPin
 }
 type IsolatedScannerResult struct {
 	Report           []byte
@@ -210,25 +212,62 @@ func runIsolatedScanner(ctx context.Context, p isolatedScannerPolicy, files []Sn
 	inside := "/tool/" + name
 	args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp", "--setenv", "LANG", "C", "--proc", "/proc", "--dev", "/dev", "--size", "67108864", "--tmpfs", "/tmp", "--dir", "/tool", "--ro-bind", exe, inside, "--ro-bind", input, "/input", "--chdir", "/input", "--remount-ro", "/", "--", inside}
 	databaseDigest := ""
-	if p.OSVNPMDatabaseSHA256 != "" || len(p.OSVNPMDatabase) != 0 {
-		if !p.AllowOSVNPMFindings || !validSHA256(p.OSVNPMDatabaseSHA256) || len(p.OSVNPMDatabase) == 0 || len(p.OSVNPMDatabase) > maxSnapshotBytes {
-			return nil, errors.New("invalid OSV database pin or size")
-		}
-		db := append([]byte(nil), p.OSVNPMDatabase...)
-		h := sha256.Sum256(db)
-		databaseDigest = hex.EncodeToString(h[:])
-		if databaseDigest != p.OSVNPMDatabaseSHA256 {
-			return nil, errors.New("OSV database digest mismatch")
+	if p.OSVNPMDatabaseSHA256 != "" || len(p.OSVNPMDatabase) != 0 || p.PreparedOSVDatabase != nil {
+		if !p.AllowOSVNPMFindings || !validSHA256(p.OSVNPMDatabaseSHA256) {
+			return nil, errors.New("invalid OSV database policy")
 		}
 		dbdir := filepath.Join(dir, "database")
 		dbfile := filepath.Join(dbdir, "osv-scalibr", "npm", "all.zip")
 		if err = os.MkdirAll(filepath.Dir(dbfile), 0700); err != nil {
 			return nil, err
 		}
-		if err = os.WriteFile(dbfile, db, 0400); err != nil {
-			return nil, err
+		if p.PreparedOSVDatabase != nil {
+			if len(p.OSVNPMDatabase) != 0 {
+				return nil, errors.New("ambiguous database source")
+			}
+			db := p.PreparedOSVDatabase
+			if err = db.verifyExecutionPin(p.PreparedOSVPin, time.Now()); err != nil {
+				return nil, err
+			}
+			if db.manifest.SHA256 != p.OSVNPMDatabaseSHA256 {
+				return nil, errors.New("prepared database digest mismatch")
+			}
+			// Copy only the signed length from the anonymous descriptor into the
+			// private mount, rehashing exactly the bytes the scanner will consume.
+			f, e := os.OpenFile(dbfile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0400)
+			if e != nil {
+				return nil, e
+			}
+			hash := sha256.New()
+			n, e := io.Copy(io.MultiWriter(f, hash), scannerContextReader{ctx: ctx, reader: io.NewSectionReader(db, 0, db.manifest.CompressedBytes)})
+			closeErr := f.Close()
+			if e != nil {
+				return nil, e
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			databaseDigest = hex.EncodeToString(hash.Sum(nil))
+			if n != db.manifest.CompressedBytes || databaseDigest != p.OSVNPMDatabaseSHA256 {
+				return nil, errors.New("prepared mount digest mismatch")
+			}
+			if err = db.verifyExecutionPin(p.PreparedOSVPin, time.Now()); err != nil {
+				return nil, err
+			}
+		} else {
+			if len(p.OSVNPMDatabase) == 0 || len(p.OSVNPMDatabase) > maxSnapshotBytes {
+				return nil, errors.New("invalid OSV database size")
+			}
+			db := append([]byte(nil), p.OSVNPMDatabase...)
+			h := sha256.Sum256(db)
+			databaseDigest = hex.EncodeToString(h[:])
+			if databaseDigest != p.OSVNPMDatabaseSHA256 {
+				return nil, errors.New("OSV database digest mismatch")
+			}
+			if err = os.WriteFile(dbfile, db, 0400); err != nil {
+				return nil, err
+			}
 		}
-		// Add only this fixed, independently pinned database mount, never a host path supplied by a scan request.
 		args = append(append(append([]string(nil), args[:len(args)-4]...), "--setenv", "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY", "/database", "--ro-bind", dbdir, "/database"), args[len(args)-4:]...)
 	}
 	args = append(args, p.Args...)

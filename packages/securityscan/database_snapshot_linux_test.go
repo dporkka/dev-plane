@@ -38,7 +38,7 @@ func TestPrepareDatabaseSnapshot(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	m := DatabaseSnapshotManifest{Version: 1, Source: "https://example.invalid/npm/all.zip", Generation: "fixture-1", SHA256: hex.EncodeToString(h[:]), CompressedBytes: int64(b.Len()), ExpandedBytes: int64(len(body)), Records: 1, IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
 	p := DatabaseSnapshotPolicy{Source: m.Source, PublicKey: pub, MaxCompressedBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxRecords: 10, MaxAge: 2 * time.Hour}
-	for _, tc := range []string{"valid", "wrong signature", "wrong digest", "wrong count", "stale", "wrong source", "oversized", "trailing", "canceled"} {
+	for _, tc := range []string{"valid", "wrong signature", "wrong digest", "wrong count", "stale", "wrong source", "oversized", "short", "trailing", "canceled"} {
 		t.Run(tc, func(t *testing.T) {
 			m := m
 			p := p
@@ -57,6 +57,8 @@ func TestPrepareDatabaseSnapshot(t *testing.T) {
 				m.Source = "https://other.invalid/all.zip"
 			case "oversized":
 				p.MaxCompressedBytes = 1
+			case "short":
+				input = input[:len(input)-1]
 			case "trailing":
 				input = append(input, 1)
 			case "canceled":
@@ -85,6 +87,31 @@ func TestPrepareDatabaseSnapshot(t *testing.T) {
 					t.Fatal(e)
 				}
 				defer func() { _ = s.Close() }()
+				pin := DatabaseExecutionPin{Generation: m.Generation, ManifestSHA256: s.authorizationSHA256}
+				if e = s.verifyExecutionPin(pin, time.Now()); e != nil {
+					t.Fatal(e)
+				}
+				if e = s.verifyExecutionPin(DatabaseExecutionPin{Generation: "older", ManifestSHA256: pin.ManifestSHA256}, time.Now()); e == nil {
+					t.Fatal("wrong generation admitted")
+				}
+				otherPub, otherPriv, e := ed25519.GenerateKey(rand.Reader)
+				if e != nil {
+					t.Fatal(e)
+				}
+				otherPolicy := p
+				otherPolicy.PublicKey = otherPub
+				otherSig := ed25519.Sign(otherPriv, append([]byte(databaseManifestDomain), raw...))
+				other, e := PrepareDatabaseSnapshot(ctx, dir, bytes.NewReader(input), raw, otherSig, otherPolicy)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer func() { _ = other.Close() }()
+				if e = other.verifyExecutionPin(pin, time.Now()); e == nil {
+					t.Fatal("independently signed replacement authority admitted")
+				}
+				if e = s.verifyExecutionPin(pin, m.ExpiresAt); e == nil {
+					t.Fatal("expired snapshot admitted")
+				}
 				buf := make([]byte, len(input))
 				if _, e = s.ReadAt(buf, 0); e != nil || !bytes.Equal(buf, input) {
 					t.Fatal("snapshot bytes mismatch", e)

@@ -13,7 +13,7 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"strings"
+
 	"time"
 )
 
@@ -46,8 +46,9 @@ type DatabaseSnapshotPolicy struct {
 // directory and process must be under an exclusive trusted OS identity.
 // This is a preparation API, not a scheduler or scanner admission API.
 type PreparedDatabaseSnapshot struct {
-	file     *os.File
-	manifest DatabaseSnapshotManifest
+	file                *os.File
+	manifest            DatabaseSnapshotManifest
+	authorizationSHA256 string
 }
 
 func (s *PreparedDatabaseSnapshot) ReadAt(p []byte, off int64) (int, error) {
@@ -55,6 +56,29 @@ func (s *PreparedDatabaseSnapshot) ReadAt(p []byte, off int64) (int, error) {
 }
 func (s *PreparedDatabaseSnapshot) Close() error                       { return s.file.Close() }
 func (s *PreparedDatabaseSnapshot) Manifest() DatabaseSnapshotManifest { return s.manifest }
+
+// DatabaseExecutionPin must come from the trusted scheduler's current
+// generation and authorization policy, never from the prepared handle itself.
+// Exact pinning prevents substitution of an older generation for this run;
+// durable monotonic generation selection is a separate controller obligation.
+type DatabaseExecutionPin struct{ Generation, ManifestSHA256 string }
+
+func (s *PreparedDatabaseSnapshot) verifyExecutionPin(pin DatabaseExecutionPin, now time.Time) error {
+	if s == nil || s.file == nil || !validSHA256(pin.ManifestSHA256) || pin.ManifestSHA256 != s.authorizationSHA256 || pin.Generation != s.manifest.Generation || now.Before(s.manifest.IssuedAt) || !now.Before(s.manifest.ExpiresAt) {
+		return errors.New("database execution authorization mismatch or expired")
+	}
+	return nil
+}
+
+// DatabaseAuthorizationSHA256 binds the canonical manifest to the trusted
+// authority's exact public key. This helper does not verify a signature.
+func DatabaseAuthorizationSHA256(raw []byte, key ed25519.PublicKey) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte("dev-plane/database-execution-authorization/v1\x00"))
+	_, _ = h.Write(key)
+	_, _ = h.Write(raw)
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 type snapshotContextReader struct {
 	ctx    context.Context
@@ -108,11 +132,28 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 		return nil, e
 	}
 	name := f.Name()
-	defer func() { _ = f.Close(); _ = os.Remove(name) }()
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+		if name != "" {
+			_ = os.Remove(name)
+		}
+	}()
 	hash := sha256.New()
-	n, e := io.Copy(io.MultiWriter(f, hash), io.LimitReader(snapshotContextReader{ctx, source}, m.CompressedBytes+1))
+	n, e := io.Copy(io.MultiWriter(f, hash), io.LimitReader(snapshotContextReader{ctx, source}, m.CompressedBytes))
 	if e != nil {
 		return nil, e
+	}
+	if n != m.CompressedBytes {
+		return nil, errors.New("database snapshot length mismatch")
+	}
+	var extra [1]byte
+	if _, probeErr := io.ReadFull(snapshotContextReader{ctx, source}, extra[:]); probeErr != io.EOF {
+		if probeErr != nil {
+			return nil, probeErr
+		}
+		return nil, errors.New("database exceeds signed byte reservation")
 	}
 	if n != m.CompressedBytes || hex.EncodeToString(hash.Sum(nil)) != m.SHA256 {
 		return nil, errors.New("database snapshot length or digest mismatch")
@@ -141,13 +182,19 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 	if e = os.Remove(name); e != nil {
 		return nil, e
 	}
-	if e = f.Close(); e != nil {
+	name = ""
+	e = f.Close()
+	f = nil
+	if e != nil {
 		return nil, e
 	}
 	// Rehash the descriptor used for all subsequent validation, not a path.
 	hash.Reset()
 	n, e = io.Copy(hash, snapshotContextReader{ctx, io.NewSectionReader(readOnly, 0, m.CompressedBytes+1)})
-	if e != nil || n != m.CompressedBytes || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), m.SHA256) {
+	if e != nil {
+		return nil, e
+	}
+	if n != m.CompressedBytes || hex.EncodeToString(hash.Sum(nil)) != m.SHA256 {
 		return nil, errors.New("staged database digest mismatch")
 	}
 	records, expanded, e := validateOSVArchive(ctx, readOnly, m.CompressedBytes, m.Records, uint64(m.ExpandedBytes))
@@ -164,5 +211,5 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 		return nil, errors.New("database snapshot expired during preparation")
 	}
 	success = true
-	return &PreparedDatabaseSnapshot{readOnly, m}, nil
+	return &PreparedDatabaseSnapshot{file: readOnly, manifest: m, authorizationSHA256: DatabaseAuthorizationSHA256(raw, p.PublicKey)}, nil
 }

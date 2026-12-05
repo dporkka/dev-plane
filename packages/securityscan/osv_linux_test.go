@@ -3,9 +3,14 @@
 package securityscan
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +85,52 @@ func TestOSVRealPinnedOfflineFixture(t *testing.T) {
 			}
 			if tc.findings > 0 && (r.Scan.Findings[0].Rule != "GHSA-whgm-jr23-g3j9" || r.Scan.Findings[0].PackageName != "ansi-html" || r.Scan.Findings[0].PackageVersion != tc.version) {
 				t.Fatal("unexpected advisory")
+			}
+			pub, priv, e := ed25519.GenerateKey(rand.Reader)
+			if e != nil {
+				t.Fatal(e)
+			}
+			z, e := zip.NewReader(bytes.NewReader(db), int64(len(db)))
+			if e != nil {
+				t.Fatal(e)
+			}
+			var expanded int64
+			for _, f := range z.File {
+				expanded += int64(f.UncompressedSize64)
+			}
+			now := time.Now().UTC()
+			m := DatabaseSnapshotManifest{Version: 1, Source: "https://example.invalid/npm/all.zip", Generation: "fixture-2", SHA256: p.DatabaseSHA256, CompressedBytes: int64(len(db)), ExpandedBytes: expanded, Records: len(z.File), IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+			raw, e := json.Marshal(m)
+			if e != nil {
+				t.Fatal(e)
+			}
+			sig := ed25519.Sign(priv, append([]byte(databaseManifestDomain), raw...))
+			dir := t.TempDir()
+			if e = os.Chmod(dir, 0700); e != nil {
+				t.Fatal(e)
+			}
+			prepared, e := PrepareDatabaseSnapshot(context.Background(), dir, bytes.NewReader(db), raw, sig, DatabaseSnapshotPolicy{Source: m.Source, PublicKey: pub, MaxCompressedBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxRecords: 100, MaxAge: time.Hour})
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer func() { _ = prepared.Close() }()
+			pin := DatabaseExecutionPin{Generation: m.Generation, ManifestSHA256: DatabaseAuthorizationSHA256(raw, pub)}
+			actual, e := c.RunPreparedOSVNPM(context.Background(), p, files, prepared, pin)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if actual.Scan.Summary.Total != tc.findings || actual.Execution.DatabaseSHA256 != p.DatabaseSHA256 || actual.Execution.PolicySHA256 == r.Execution.PolicySHA256 {
+				t.Fatal("prepared fixture not bound to separate execution policy")
+			}
+			wrong := pin
+			wrong.Generation = "old"
+			if _, e = c.RunPreparedOSVNPM(context.Background(), p, files, prepared, wrong); e == nil {
+				t.Fatal("old generation admitted")
+			}
+			wrong = pin
+			wrong.ManifestSHA256 = strings.Repeat("a", 64)
+			if _, e = c.RunPreparedOSVNPM(context.Background(), p, files, prepared, wrong); e == nil {
+				t.Fatal("wrong authority pin admitted")
 			}
 			if _, e = c.Run(context.Background(), "osv-scanner", d, files); e == nil {
 				t.Fatal("generic OSV path admitted")

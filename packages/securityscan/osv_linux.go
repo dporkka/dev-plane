@@ -12,14 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/mod/semver"
+	"hash/crc32"
 	"io"
-	"math"
+	"math/big"
 	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,6 +52,15 @@ func validOSVIdentity(s string) bool {
 var npmNamePattern = regexp.MustCompile(`^(?:@[a-z0-9._-]+/)?[a-z0-9._-]+$`)
 var npmVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
 
+var osvSeverityPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
+
+func validOSVSeverity(v string) bool {
+	if len(v) > 64 || !osvSeverityPattern.MatchString(v) {
+		return false
+	}
+	r, ok := new(big.Rat).SetString(v)
+	return ok && r.Sign() >= 0 && r.Cmp(big.NewRat(10, 1)) <= 0
+}
 func validNPMVersion(v string) bool { return npmVersionPattern.MatchString(v) && semver.IsValid("v"+v) }
 func compareNPMVersion(a, b string) int {
 	if a == "0" {
@@ -85,6 +94,25 @@ func osvInventory(expected []OSVPackage) (map[OSVPackage]bool, error) {
 // database origin, completeness, freshness, expected package inventory and
 // resource enforcement. No production controller or default registry uses it.
 func (c *HostScannerCatalog) RunOSVNPM(ctx context.Context, p OSVNPMInput, files []SnapshotFile, database []byte) (*OSVNPMResult, error) {
+	return c.runOSVNPM(ctx, p, files, database, nil, DatabaseExecutionPin{})
+}
+
+// RunPreparedOSVNPM consumes a separately authorized snapshot with an exact
+// controller-selected generation and authority pin. This remains a host-only
+// candidate API; aggregate resource reservations and durable rollback policy
+// are the controller's responsibility.
+func (c *HostScannerCatalog) RunPreparedOSVNPM(ctx context.Context, p OSVNPMInput, files []SnapshotFile, db *PreparedDatabaseSnapshot, pin DatabaseExecutionPin) (*OSVNPMResult, error) {
+	if err := db.verifyExecutionPin(pin, time.Now()); err != nil {
+		return nil, err
+	}
+	if db.manifest.SHA256 != p.DatabaseSHA256 {
+		return nil, errors.New("prepared database digest pin mismatch")
+	}
+	ctx, cancel := context.WithDeadline(ctx, db.manifest.ExpiresAt)
+	defer cancel()
+	return c.runOSVNPM(ctx, p, files, nil, db, pin)
+}
+func (c *HostScannerCatalog) runOSVNPM(ctx context.Context, p OSVNPMInput, files []SnapshotFile, database []byte, prepared *PreparedDatabaseSnapshot, pin DatabaseExecutionPin) (*OSVNPMResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -97,7 +125,7 @@ func (c *HostScannerCatalog) RunOSVNPM(ctx context.Context, p OSVNPMInput, files
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	if len(files) != 1 || files[0].Path != "package-lock.json" || len(database) == 0 || len(database) > maxSnapshotBytes || !validSHA256(p.DatabaseSHA256) {
+	if len(files) != 1 || files[0].Path != "package-lock.json" || (prepared == nil && (len(database) == 0 || len(database) > maxSnapshotBytes)) || !validSHA256(p.DatabaseSHA256) {
 		return nil, errors.New("invalid OSV npm inputs")
 	}
 	if _, err := osvInventory(p.ExpectedPackages); err != nil {
@@ -126,12 +154,16 @@ func (c *HostScannerCatalog) RunOSVNPM(ctx context.Context, p OSVNPMInput, files
 			return nil, errors.New("scheduler inventory disagrees with lockfile")
 		}
 	}
-	if err := validateOSVDatabase(database); err != nil {
+	if prepared == nil {
+		if err := validateOSVDatabase(database); err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(database)
+		if hex.EncodeToString(sum[:]) != p.DatabaseSHA256 {
+			return nil, errors.New("OSV database digest mismatch")
+		}
+	} else if err := prepared.verifyExecutionPin(pin, time.Now()); err != nil {
 		return nil, err
-	}
-	sum := sha256.Sum256(database)
-	if hex.EncodeToString(sum[:]) != p.DatabaseSHA256 {
-		return nil, errors.New("OSV database digest mismatch")
 	}
 	base, err := c.PolicySHA256("osv-scanner")
 	if err != nil {
@@ -151,8 +183,11 @@ func (c *HostScannerCatalog) RunOSVNPM(ctx context.Context, p OSVNPMInput, files
 		return nil, err
 	}
 	h := sha256.Sum256(append([]byte("dev-plane/osv-npm-offline-v2\x00"), identity...))
+	if prepared != nil {
+		h = sha256.Sum256(append([]byte("dev-plane/osv-prepared-policy/v1\x00"+pin.ManifestSHA256), h[:]...))
+	}
 	start := time.Now()
-	result, err := runIsolatedScanner(ctx, isolatedScannerPolicy{ExecutablePath: e.ExecutablePath, ExecutableSHA256: e.ExecutableSHA256, SnapshotSHA256: p.SnapshotSHA256, Args: e.Args, Timeout: e.Timeout, Admitted: true, AllowOSVNPMFindings: true, OSVNPMDatabase: database, OSVNPMDatabaseSHA256: p.DatabaseSHA256}, files)
+	result, err := runIsolatedScanner(ctx, isolatedScannerPolicy{ExecutablePath: e.ExecutablePath, ExecutableSHA256: e.ExecutableSHA256, SnapshotSHA256: p.SnapshotSHA256, Args: e.Args, Timeout: e.Timeout, Admitted: true, AllowOSVNPMFindings: true, OSVNPMDatabase: database, OSVNPMDatabaseSHA256: p.DatabaseSHA256, PreparedOSVDatabase: prepared, PreparedOSVPin: pin}, files)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +198,11 @@ func (c *HostScannerCatalog) RunOSVNPM(ctx context.Context, p OSVNPMInput, files
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if prepared != nil {
+		if err := prepared.verifyExecutionPin(pin, time.Now()); err != nil {
+			return nil, err
+		}
 	}
 	scan.Duration = time.Since(start)
 	return &OSVNPMResult{Scan: scan, Execution: result}, nil
@@ -269,15 +309,16 @@ func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, max
 		}
 		data, readErr := io.ReadAll(io.LimitReader(member, int64(f.UncompressedSize64)+1))
 		closeErr := member.Close()
-		if readErr != nil || closeErr != nil || uint64(len(data)) != f.UncompressedSize64 {
+		if readErr != nil || closeErr != nil || uint64(len(data)) != f.UncompressedSize64 || crc32.ChecksumIEEE(data) != f.CRC32 {
 			return 0, 0, errors.New("corrupt OSV database member")
 		}
 		if err = validateOSVJSON(data); err != nil {
 			return 0, 0, errors.New("invalid OSV database JSON")
 		}
 		var record struct {
-			ID       string `json:"id"`
-			Affected []struct {
+			ID        string          `json:"id"`
+			Withdrawn json.RawMessage `json:"withdrawn"`
+			Affected  []struct {
 				Package struct {
 					Ecosystem, Name string
 					PURL            json.RawMessage `json:"purl"`
@@ -289,7 +330,7 @@ func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, max
 				} `json:"ranges"`
 			} `json:"affected"`
 		}
-		if json.Unmarshal(data, &record) != nil || !validOSVIdentity(record.ID) || record.ID+".json" != f.Name || len(record.Affected) == 0 {
+		if json.Unmarshal(data, &record) != nil || !validOSVIdentity(record.ID) || record.ID+".json" != f.Name || len(record.Affected) == 0 || record.Withdrawn != nil {
 			return 0, 0, errors.New("invalid OSV database advisory identity")
 		}
 		for _, a := range record.Affected {
@@ -306,6 +347,9 @@ func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, max
 				if !validNPMVersion(v) {
 					return 0, 0, errors.New("unsupported OSV explicit version")
 				}
+			}
+			if len(a.Ranges) > 1 {
+				return 0, 0, errors.New("multiple OSV range objects unsupported in strict profile")
 			}
 			for _, r := range a.Ranges {
 				if r.Type != "SEMVER" || len(r.Events) == 0 {
@@ -527,8 +571,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 					if json.Unmarshal(raw, &severity) != nil || string(raw) == "null" {
 						return nil, errors.New("invalid OSV severity metadata")
 					}
-					v, e := strconv.ParseFloat(severity, 64)
-					if e != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 10 {
+					if !validOSVSeverity(severity) {
 						return nil, errors.New("invalid OSV severity score")
 					}
 				}
