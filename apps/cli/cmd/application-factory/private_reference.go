@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/ai-dev-control-plane/repoprotocol/factoryspec"
 )
 
 type privateReferencePolicy struct {
@@ -40,7 +42,7 @@ func decodePrivateReference(r io.Reader, pin string) (privateReferencePolicy, er
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if err = checkMatrixJSON(d, 0); err != nil {
+	if err = factoryspec.CheckJSON(d, 0); err != nil {
 		return p, fmt.Errorf("invalid private reference JSON")
 	}
 	if _, err = d.Token(); err != io.EOF {
