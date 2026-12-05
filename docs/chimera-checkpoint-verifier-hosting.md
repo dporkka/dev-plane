@@ -93,3 +93,29 @@ production admission writer, CA issuance workflow, credential lifecycle
 controller, or production service activation is provided. Remaining OS,
 runtime provider, packaging, licensing and benchmark tasks are separate
 lanes. Keep HIGH risk and draft until independent review.
+
+## Hosted diagnostic repair and PostgreSQL 18.7 requalification
+
+Hosted advisory run 47572100760 checked exact #426 and failed on
+gocritic exitAfterDefer in the verifier command. The resource-owning run
+function now returns errors; main exits only after its defers unwind.
+Loopback-only admission, generic credential errors, TLS configuration,
+database preflight and existing handler authority remain unchanged.
+Regression tests cover non-loopback and hostname denial, missing DB
+configuration, unexpected arguments, help, and an actual occupied port
+with temporary TLS material. No connection to an operational database.
+
+Actual PostgreSQL 18.7 independently passed the migrated worker checkpoint
+and hosted mTLS verifier race fixtures, including certificate rotation,
+revocation, tenant mapping contention, pooled NOLOGIN and lost-response
+restart replay. Earlier #424 evidence and #420 review history are retained.
+
+A separate local RED regression reproduced direct admission insertion with
+an arbitrary lease digest by the existing non-superuser admission login.
+That defect is unresolved: the proposed provisioning change was blocked
+by the remote tool safety check and was not applied. Preserve its patch
+and log outside this qualified checkout. No independent approval-to-epoch
+issuance or signed source broker is claimed. This candidate contains no
+privilege, migration, credential or production changes. #425 and #427
+remain separately reviewable. Independent exact-head review and hosted
+requalification remain required; HIGH risk, validation only.
