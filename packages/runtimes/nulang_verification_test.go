@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -164,7 +165,7 @@ func TestNulangVerificationProviderCancelsDurableJobWhenContextEnds(t *testing.T
 		case r.Method == http.MethodPost && r.URL.Path == "/workspaces/ws-1/exec/jobs/job-1/cancel":
 			canceled <- struct{}{}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"job_id": "job-1", "request_id": "req", "state": string(nulangExecJobCancelled),
+				"job_id": "job-1", "request_id": "req", "state": "cancelled", //nolint:misspell // Independent Cloud wire fixture.
 				"stdout": "", "stderr": "canceled", "duration_ms": 1, "logs_truncated": false,
 			})
 		default:
@@ -196,8 +197,8 @@ func TestNulangVerificationProviderCancelsDurableJobWhenContextEnds(t *testing.T
 	}
 	select {
 	case executeErr := <-result:
-		if executeErr == nil {
-			t.Fatal("expected canceled context error")
+		if !errors.Is(executeErr, context.Canceled) || errors.Is(executeErr, ErrNulangCancellationUnconfirmed) {
+			t.Fatalf("expected confirmed cancellation, got %v", executeErr)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("ExecuteCommand did not return after context cancellation")
