@@ -158,7 +158,10 @@ func (p *NulangVerificationProvider) executeDurableCommand(ctx context.Context, 
 	err = p.doJSON(ackCtx, http.MethodPost, path, start, &job, requestID)
 	ackCancel()
 	if err != nil {
-		return nil, errors.Join(ctx.Err(), fmt.Errorf("%w (request %s): %v", ErrNulangStartOutcomeUnknown, requestID, err))
+		if errors.Is(err, ErrCircuitOpen) || errors.Is(err, ErrSessionNotFound) {
+			return nil, errors.Join(ctx.Err(), fmt.Errorf("start durable Nulang command: %w", err))
+		}
+		return nil, errors.Join(ctx.Err(), fmt.Errorf("%w (request %s): %w", ErrNulangStartOutcomeUnknown, requestID, err))
 	}
 	if strings.TrimSpace(job.JobID) == "" {
 		return nil, errors.Join(ctx.Err(), fmt.Errorf("%w (request %s): empty job id", ErrNulangStartOutcomeUnknown, requestID))

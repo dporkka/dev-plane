@@ -103,6 +103,11 @@ func (v *Verifier) Verify(ctx context.Context, req Request) (Result, error) {
 
 	for _, gateName := range executable {
 		profile := cfg.Verification[gateName]
+		if profile.Browser != nil {
+			if err := v.assertBrowserOutputsIgnored(ctx, req.SessionID, *profile.Browser); err != nil {
+				return Result{}, fmt.Errorf("gate %s: %w", gateName, err)
+			}
+		}
 		kind, commandText := verificationCommand(profile)
 		command := runtimes.Command{
 			Command:     commandText,
@@ -314,6 +319,28 @@ func verificationCommand(profile repoprotocol.VerificationProfile) (repoprotocol
 		return repoprotocol.VerificationKindBrowser, profile.Browser.Command
 	}
 	return repoprotocol.VerificationKindCommand, profile.Command
+}
+
+// Browser evidence paths must be ignored and untracked before execution so
+// collecting evidence never weakens the exact-head clean-worktree gate.
+func (v *Verifier) assertBrowserOutputsIgnored(ctx context.Context, sessionID string, profile repoprotocol.BrowserVerificationProfile) error {
+	paths := append([]string(nil), profile.ArtifactPaths...)
+	if strings.TrimSpace(profile.ReportPath) != "" {
+		paths = append(paths, profile.ReportPath)
+	}
+	for _, path := range paths {
+		result, err := v.runtime.ExecuteCommand(ctx, sessionID, runtimes.Command{
+			Args:    []string{"git", "check-ignore", "--quiet", "--", path},
+			Timeout: 30 * time.Second,
+		})
+		if err != nil {
+			return fmt.Errorf("check ignored browser output %q: %w", path, err)
+		}
+		if result == nil || result.ExitCode != 0 {
+			return fmt.Errorf("browser output %q must be ignored and untracked", path)
+		}
+	}
+	return nil
 }
 
 func (v *Verifier) collectBrowserEvidence(ctx context.Context, sessionID string, profile repoprotocol.BrowserVerificationProfile) (string, []repoprotocol.EvidenceArtifact, error) {

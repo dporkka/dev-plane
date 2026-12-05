@@ -82,3 +82,16 @@ func TestNulangDurableCancellationFailureIsNotHidden(t *testing.T) {
 		t.Fatalf("err=%v", e)
 	}
 }
+
+func TestNulangDurableStartPreservesDefiniteNotFound(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
+	defer s.Close()
+	p, e := NewNulangVerificationProvider(NewNulangCloudProvider(s.URL, "fixture"), "tenant-a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = p.ExecuteCommand(context.Background(), "ws-1", Command{Args: []string{"sleep", "120"}, Timeout: 2 * time.Minute})
+	if !errors.Is(e, ErrSessionNotFound) || errors.Is(e, ErrNulangStartOutcomeUnknown) {
+		t.Fatalf("wrong classification: %v", e)
+	}
+}
