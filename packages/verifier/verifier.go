@@ -3,6 +3,7 @@ package verifier
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -102,8 +103,14 @@ func (v *Verifier) Verify(ctx context.Context, req Request) (Result, error) {
 
 	for _, gateName := range executable {
 		profile := cfg.Verification[gateName]
+		if profile.Browser != nil {
+			if err := v.assertBrowserOutputsIgnored(ctx, req.SessionID, *profile.Browser); err != nil {
+				return Result{}, fmt.Errorf("gate %s: %w", gateName, err)
+			}
+		}
+		kind, commandText := verificationCommand(profile)
 		command := runtimes.Command{
-			Command:     profile.Command,
+			Command:     commandText,
 			Timeout:     profileTimeout(profile.TimeoutSeconds),
 			UnsafeShell: true,
 		}
@@ -139,11 +146,20 @@ func (v *Verifier) Verify(ctx context.Context, req Request) (Result, error) {
 			}
 		}
 		evidence := repoprotocol.GateEvidence{
-			Name: gateName, Status: repoprotocol.GatePassed,
-			Command: profile.Command, Output: evidenceOutput(commandResult, runErr),
+			Name:      gateName,
+			Kind:      kind,
+			Status:    repoprotocol.GatePassed,
+			Command:   commandText,
+			Output:    evidenceOutput(commandResult, runErr),
 			Execution: execution,
 		}
 		failed := runErr != nil || commandResult == nil || commandResult.ExitCode != 0
+		if profile.Browser != nil {
+			reportOutput, artifacts, browserErr := v.collectBrowserEvidence(ctx, req.SessionID, *profile.Browser)
+			evidence.Output = joinEvidenceOutput(evidence.Output, reportOutput, browserErr)
+			evidence.Artifacts = artifacts
+			failed = failed || browserErr != nil
+		}
 		if failed {
 			evidence.Status = repoprotocol.GateFailed
 		}
@@ -296,4 +312,77 @@ func newAttemptID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(value[:]), nil
+}
+
+func verificationCommand(profile repoprotocol.VerificationProfile) (repoprotocol.VerificationKind, string) {
+	if profile.Browser != nil {
+		return repoprotocol.VerificationKindBrowser, profile.Browser.Command
+	}
+	return repoprotocol.VerificationKindCommand, profile.Command
+}
+
+// Browser evidence paths must be ignored and untracked before execution so
+// collecting evidence never weakens the exact-head clean-worktree gate.
+func (v *Verifier) assertBrowserOutputsIgnored(ctx context.Context, sessionID string, profile repoprotocol.BrowserVerificationProfile) error {
+	paths := append([]string(nil), profile.ArtifactPaths...)
+	if strings.TrimSpace(profile.ReportPath) != "" {
+		paths = append(paths, profile.ReportPath)
+	}
+	for _, path := range paths {
+		result, err := v.runtime.ExecuteCommand(ctx, sessionID, runtimes.Command{
+			Args:    []string{"git", "check-ignore", "--quiet", "--", path},
+			Timeout: 30 * time.Second,
+		})
+		if err != nil {
+			return fmt.Errorf("check ignored browser output %q: %w", path, err)
+		}
+		if result == nil || result.ExitCode != 0 {
+			return fmt.Errorf("browser output %q must be ignored and untracked", path)
+		}
+	}
+	return nil
+}
+
+func (v *Verifier) collectBrowserEvidence(ctx context.Context, sessionID string, profile repoprotocol.BrowserVerificationProfile) (string, []repoprotocol.EvidenceArtifact, error) {
+	var report string
+	if strings.TrimSpace(profile.ReportPath) != "" {
+		data, err := v.runtime.ReadFile(ctx, sessionID, profile.ReportPath)
+		if err != nil {
+			return "", nil, fmt.Errorf("read browser report %s: %w", profile.ReportPath, err)
+		}
+		report = strings.TrimSpace(string(data))
+	}
+
+	artifacts := make([]repoprotocol.EvidenceArtifact, 0, len(profile.ArtifactPaths))
+	for _, artifactPath := range profile.ArtifactPaths {
+		data, err := v.runtime.ReadFile(ctx, sessionID, artifactPath)
+		if err != nil {
+			return report, artifacts, fmt.Errorf("read browser artifact %s: %w", artifactPath, err)
+		}
+		sum := sha256.Sum256(data)
+		artifacts = append(artifacts, repoprotocol.EvidenceArtifact{
+			Path:      artifactPath,
+			SHA256:    hex.EncodeToString(sum[:]),
+			SizeBytes: int64(len(data)),
+		})
+	}
+	return report, artifacts, nil
+}
+
+func joinEvidenceOutput(commandOutput, reportOutput string, err error) string {
+	parts := make([]string, 0, 3)
+	if value := strings.TrimSpace(commandOutput); value != "" {
+		parts = append(parts, value)
+	}
+	if value := strings.TrimSpace(reportOutput); value != "" {
+		parts = append(parts, "browser report: "+value)
+	}
+	if err != nil {
+		parts = append(parts, "browser evidence error: "+err.Error())
+	}
+	output := strings.Join(parts, "\n")
+	if len(output) > maxEvidenceOutput {
+		return output[:maxEvidenceOutput] + "\n... [output truncated]"
+	}
+	return output
 }
