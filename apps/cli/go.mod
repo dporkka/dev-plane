@@ -9,7 +9,10 @@ require (
 	github.com/ai-dev-control-plane/verifier v0.0.0
 )
 
-require gopkg.in/yaml.v3 v3.0.1 // indirect
+require (
+	github.com/ai-dev-control-plane/execution v0.0.0
+	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
 
 replace (
 	github.com/ai-dev-control-plane/readiness => ../../packages/readiness
@@ -17,3 +20,5 @@ replace (
 	github.com/ai-dev-control-plane/runtimes => ../../packages/runtimes
 	github.com/ai-dev-control-plane/verifier => ../../packages/verifier
 )
+
+replace github.com/ai-dev-control-plane/execution => ../../packages/execution
