@@ -22,16 +22,19 @@ import (
 	"github.com/ai-dev-control-plane/api/internal/otel"
 	"github.com/ai-dev-control-plane/api/internal/secrets"
 	events "github.com/ai-dev-control-plane/events"
+	"github.com/ai-dev-control-plane/policies"
+	"github.com/google/uuid"
 )
 
 // Server is the HTTP server for the API service.
 type Server struct {
-	router   chi.Router
-	db       *sql.DB
-	logger   *slog.Logger
-	config   *config.Config
-	eventBus *events.Bus
-	httpSrv  *http.Server
+	router           chi.Router
+	db               *sql.DB
+	logger           *slog.Logger
+	config           *config.Config
+	eventBus         *events.Bus
+	httpSrv          *http.Server
+	agentVaultOutbox *agentvaultclient.Outbox
 }
 
 // New creates a new Server with all routes and middleware configured.
@@ -68,7 +71,8 @@ func (s *Server) routes() {
 
 	// Built-in Chi middleware
 	s.router.Use(middleware.RequestID)
-	s.router.Use(middleware.RealIP)
+	// Preserve the socket peer. Forwarded addresses require an explicitly
+	// configured trusted proxy boundary; arbitrary client headers are not authority.
 
 	// Custom middleware
 	s.router.Use(appmiddleware.Logger(s.logger))
@@ -89,7 +93,21 @@ func (s *Server) routes() {
 
 	// Initialize handlers
 	auditLogger := audit.NewLogger(s.db, s.logger)
-	capabilityKernel := capability.NewKernel(nil, nil, auditLogger, s.logger)
+	policyEngine := policies.DefaultEngine()
+	// A deployment administrator explicitly opts one organization into recovery.
+	// This does not grant other capabilities, override deny/ask policies, or
+	// substitute for the live project, destination and role checks in the outbox.
+	orgID, orgErr := uuid.Parse(s.config.AgentVaultRecoveryOrgID)
+	projectID, projectErr := uuid.Parse(s.config.AgentVaultAllowedProjectID)
+	if orgErr == nil && projectErr == nil && orgID != uuid.Nil && projectID != uuid.Nil &&
+		orgID.String() == s.config.AgentVaultRecoveryOrgID && projectID.String() == s.config.AgentVaultAllowedProjectID &&
+		s.config.AgentVaultReceiptMode == "sha256-v1" && s.config.AgentVaultToken != "" && s.config.AgentVaultURL != "" {
+		policyEngine.AddPolicy(policies.Policy{
+			Name: "operator_configured_agentvault_recovery", ResourceType: "task", Action: "recover_agentvault",
+			Effect: policies.EffectAllow, Conditions: map[string]any{"organization_id": orgID.String()},
+		})
+	}
+	capabilityKernel := capability.NewKernel(policyEngine, nil, auditLogger, s.logger)
 	h := handlers.NewHandler(s.db, s.logger).WithCapabilityKernel(capabilityKernel)
 	if s.config.SecretKeys != "" {
 		keyring, err := secrets.ParseKeyring(s.config.SecretKeys)
@@ -104,8 +122,18 @@ func (s *Server) routes() {
 	if s.eventBus != nil {
 		h = h.WithEventBus(s.eventBus)
 	}
-	if av := agentvaultclient.NewClient(s.config.AgentVaultURL, s.config.AgentVaultToken); av != nil {
-		h = h.WithAgentVault(av, s.config.AgentVaultProject)
+	var av *agentvaultclient.Client
+	switch s.config.AgentVaultReceiptMode {
+	case "", "path-v1":
+		av = agentvaultclient.NewScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject)
+	case "sha256-v1":
+		av = agentvaultclient.NewIntegrityScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject)
+	}
+	if av != nil {
+		h = h.WithAgentVault(av)
+		s.agentVaultOutbox = agentvaultclient.NewOutbox(s.db, av)
+	} else if s.config.AgentVaultURL != "" {
+		s.logger.Warn("AgentVault logging disabled: configure a secure endpoint and explicit project binding")
 	}
 	ghAuth := handlers.NewGitHubAuthHandler(s.db, s.config)
 	wh := handlers.NewWebhookHandler().
@@ -164,6 +192,7 @@ func (s *Server) routes() {
 			r.Patch("/tasks/{id}", h.UpdateTask)
 			r.Post("/tasks/{id}/approve-spec", h.ApproveSpec)
 			r.Post("/tasks/{id}/cancel", h.CancelTask)
+			r.Post("/tasks/{id}/agentvault/recover", h.RecoverAgentVaultReceipt)
 
 			// Task actions
 			r.Get("/tasks/{id}/spec", h.GetTaskSpec)
@@ -234,6 +263,7 @@ func (s *Server) routes() {
 
 			// Dashboard
 			r.Get("/organizations/{orgID}/dashboard", h.GetDashboard)
+			r.Get("/organizations/{orgID}/model-usage", h.GetModelUsage)
 
 			// Integrations
 			r.Get("/integrations/providers", h.ListIntegrationProviders)
@@ -262,6 +292,11 @@ func (s *Server) Start(addr string) error {
 		IdleTimeout:       120 * time.Second,
 	}
 	return s.httpSrv.ListenAndServe()
+}
+
+// RunAgentVaultOutbox runs the optional delivery loop until cancellation.
+func (s *Server) RunAgentVaultOutbox(ctx context.Context) {
+	s.agentVaultOutbox.Run(ctx, s.logger)
 }
 
 // Shutdown gracefully stops the HTTP server and closes dependencies.
