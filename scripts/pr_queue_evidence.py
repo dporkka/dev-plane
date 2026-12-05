@@ -25,15 +25,18 @@ class EvidenceQueue(Queue):
         x=json.loads(raw)
         if not isinstance(sig,str) or not hmac.compare_digest(hmac.new(self.keys[issuer],raw,hashlib.sha256).hexdigest(),sig):
             raise ValueError("invalid evidence signature")
-        now=self.clock()
-        if type(x["issued"]) is not int or type(x["expires"]) is not int or not x["issued"]<=now<x["expires"] or not 0<x["expires"]-x["issued"]<=300:
-            raise ValueError("invalid evidence lifetime")
+        self.check_lifetime(x)
         if not isinstance(x["nonce"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",x["nonce"]):
             raise ValueError("invalid nonce")
         self.validate_repo(x["repo"])
         if type(x["number"]) is not int or x["number"]<=0 or not self.valid_sha(x["baseSha"]) or not self.valid_sha(x["head"]):
             raise ValueError("invalid candidate identity")
         return x,hashlib.sha256(raw).hexdigest()
+
+    def check_lifetime(self,x):
+        now=self.clock()
+        if type(x["issued"]) is not int or type(x["expires"]) is not int or not x["issued"]<=now<x["expires"] or not 0<x["expires"]-x["issued"]<=300:
+            raise ValueError("invalid evidence lifetime")
 
     @staticmethod
     def prior(db,x,digest):
@@ -86,6 +89,7 @@ class EvidenceQueue(Queue):
         if x["base"]!="main" or x["action"]!="verify-release-gates" or x["draft"] is not False:
             raise ValueError("ineligible scheduler row")
         with self.tx() as db:
+            self.check_lifetime(x)
             old=self.prior(db,x,digest)
             if old is not None: return int(old)
             delivery="evidence:"+x["nonce"]
@@ -101,6 +105,7 @@ class EvidenceQueue(Queue):
         if x["noMutation"] is not True or type(x["job"]) is not int or not isinstance(x["claim"],str) or not re.fullmatch("[0-9a-f]{64}",x["claim"]) or not self.valid_sha(x["observedBase"]) or not self.valid_sha(x["observedHead"]):
             raise ValueError("invalid recovery observation")
         with self.tx() as db:
+            self.check_lifetime(x)
             old=self.prior(db,x,digest)
             if old is not None: return old
             row=db.execute("SELECT * FROM jobs WHERE id=? AND state='running'",(x["job"],)).fetchone()
@@ -117,6 +122,7 @@ class EvidenceQueue(Queue):
         if type(x["job"]) is not int or not isinstance(x["claim"],str) or not re.fullmatch("[0-9a-f]{64}",x["claim"]) or not self.valid_sha(x["observedBase"]) or not self.valid_sha(x["observedHead"]):
             raise ValueError("invalid completion observation")
         with self.tx() as db:
+            self.check_lifetime(x)
             old=self.prior(db,x,digest)
             if old is not None: return old
             row=db.execute("SELECT * FROM jobs WHERE id=? AND state='running'",(x["job"],)).fetchone()
