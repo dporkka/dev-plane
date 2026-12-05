@@ -45,29 +45,29 @@ func TestRunLeasePostgresSQLConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 11, 19, 20, 0, 0, 0, time.UTC)
-	if err := lease.Acquire(ctx, "pg-run", "owner-one", now, time.Minute); err != nil {
+	if err := lease.acquireAt(ctx, db, "pg-run", "owner-one", now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.Acquire(ctx, "pg-run", "owner-two", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.acquireAt(ctx, db, "pg-run", "owner-two", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("duplicate PG lease acquired: %v", err)
 	}
 	if _, err := db.Exec(`UPDATE agent_runs SET status='running' WHERE id='pg-run'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.Renew(ctx, "pg-run", "owner-one", now.Add(20*time.Second), time.Minute); err != nil {
+	if err := lease.renewAt(ctx, db, "pg-run", "owner-one", now.Add(20*time.Second), time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.Renew(ctx, "pg-run", "owner-two", now.Add(21*time.Second), time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.renewAt(ctx, db, "pg-run", "owner-two", now.Add(21*time.Second), time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("foreign PG renewal: %v", err)
 	}
-	flagged, err := lease.FlagExpired(ctx, now.Add(90*time.Second), 10)
+	flagged, err := lease.flagExpiredAt(ctx, db, now.Add(90*time.Second), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(flagged) != 1 || flagged[0] != "pg-run" {
 		t.Fatalf("PG review marker mismatch: %v", flagged)
 	}
-	flagged, err = lease.FlagExpired(ctx, now.Add(90*time.Second), 10)
+	flagged, err = lease.flagExpiredAt(ctx, db, now.Add(90*time.Second), 10)
 	if err != nil || len(flagged) != 0 {
 		t.Fatalf("PG review marker not idempotent: %v %v", flagged, err)
 	}
