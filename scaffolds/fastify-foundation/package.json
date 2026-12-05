@@ -1,0 +1,24 @@
+{
+  "name": "fastify-application-foundation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/main.js",
+    "test:postgres": "npm run build && bash scripts/test-postgres.sh"
+  },
+  "dependencies": {
+    "fastify": "5.12.8",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "typescript": "5.9.3"
+  }
+}

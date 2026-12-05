@@ -293,11 +293,11 @@ func profile(goal string) []Recommendation {
 	case "vertical-saas":
 		return []Recommendation{r("backend", "vertigo", "Resource-driven CRUD and a small Go operational surface"), r("database", "neon", "Managed PostgreSQL candidate; qualify RLS and required extensions"), r("frontend", "htmx", "Server-rendered CRUD starting point; qualify integration"), r("styling", "syntyr", "Shared design primitives"), r("cache", "none", "Start without a separate cache until measured need")}
 	case "interactive-saas":
-		return []Recommendation{r("backend", "fastify", "TypeScript API starting point"), r("database", "neon", "Managed PostgreSQL candidate"), r("frontend", "react", "Rich interactive application candidate"), r("styling", "syntyr", "Shared visual foundations")}
+		return []Recommendation{r("backend", "fastify", "Independent Fastify foundation candidate; no product-repository source copying"), r("database", "neon", "Managed PostgreSQL candidate"), r("frontend", "react", "Rich interactive application candidate"), r("styling", "syntyr", "Shared visual foundations")}
 	case "static-site":
 		return []Recommendation{r("backend", "none", "No application server required for static content"), r("database", "none", "No persistent application database needed by default"), r("auth", "none", "Public content by default"), r("ssg", "astro", "Static content with optional interactive islands"), r("frontend", "vanilla", "Avoid an unnecessary SPA"), r("hosting", "cloudflare-pages", "Static hosting candidate")}
 	case "digital-product":
-		return []Recommendation{r("commercial", "dapo-digital-products", "Candidate lifecycle for discovery, packaging, QA and distribution"), r("backend", "fastify", "TypeScript integration candidate"), r("database", "neon", "Managed PostgreSQL candidate"), r("frontend", "react", "Interactive creator experience")}
+		return []Recommendation{r("commercial", "dapo-digital-products", "Candidate lifecycle for discovery, packaging, QA and distribution"), r("backend", "fastify", "Independent Fastify foundation candidate; no product-repository source copying"), r("database", "neon", "Managed PostgreSQL candidate"), r("frontend", "react", "Interactive creator experience")}
 	case "local-first":
 		return []Recommendation{r("backend", "go", "Portable local service candidate"), r("database", "sqlite", "Embedded local database candidate"), r("hosting", "local", "Local deployment by default"), r("cache", "none", "Avoid separate caching infrastructure")}
 	case "edge-app":
