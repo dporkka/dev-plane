@@ -90,3 +90,33 @@ budget. No gate is executed and no verification result is claimed.
 The caller must separately verify repository identity, actual base/config bytes,
 current open PR conflicts, complete ownership boundaries, tenant and approval
 revision. This preview is not an authorization or transactional promotion API.
+
+## Guarded provider-attempt reservation (not activated)
+
+The model router's separate `RouteCallGuarded` entry point requires a trusted
+server-side attempt authority and a qualified adapter that provides and
+enforces a conservative positive maximum cost for the exact attempt. Each
+selected and fallback call consumes its own reservation before provider I/O.
+A denial, unqualified adapter, invalid quote or accounting error is terminal.
+Cancellation and uncertain results retain the entire reservation; this is a
+conservative admission debit, not an actual provider invoice or measured usage.
+
+The budget package's `RunAttemptLedger` binds reservations to an explicit
+organization, running agent run, and policy SHA-256. A serializable transaction
+increments the existing authority's aggregate cost and attempt counters and
+inserts a fresh attempt row, or rolls back both. No implicit allowance exists
+for a missing, zero, revoked, exhausted or mismatched authority. A reserved
+attempt can record a single terminal local observation; failed/ambiguous
+attempts are not refunded. Revocation prevents new reservations but is not a
+promise to cancel a call already admitted. There is no grant provisioning API.
+
+No live provider implements the qualified bound contract in this candidate.
+Catalog estimates alone cannot provide such a bound, especially with gateway
+rerouting and hidden retries. This is tested with synthetic providers only.
+The legacy runner still uses its original router path; promotion is disabled.
+Before activation, a privileged admission transaction must bind specification
+approval, revision, tenant, organization/project/task policy, aggregate budget,
+run and the verified provider contract. Claim/dispatch fencing, revocation,
+crash recovery, authoritative usage reconciliation, and all other call sites
+must be independently reviewed. Migration 029 is additive and candidate-local;
+audit concurrent migration numbers again before protected release.
