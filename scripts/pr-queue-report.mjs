@@ -2,6 +2,7 @@
 // Read-only, fail-closed portfolio PR inventory. No repository mutations.
 import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
+import { collectDelivery } from "./pr-delivery-report.mjs";
 const DEFAULT_REPOS = 'dporkka/adacavo,nulang-org/nulang,dporkka/nulang-cloud,dporkka/dev-plane';
 const PAGE_SIZE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -14,8 +15,8 @@ export function validateRepositories(value) {
     throw new Error('Invalid repository list; expected owner/name comma-separated');
   }
   for (const repo of repos) {
-    if (seen.has(repo)) throw new Error(`Duplicate repository: ${repo}`);
-    seen.add(repo);
+    if (seen.has(repo.toLowerCase())) throw new Error(`Duplicate repository: ${repo}`);
+    seen.add(repo.toLowerCase());
   }
   return repos;
 }
@@ -215,7 +216,8 @@ export function reportForRepository(repo, recent, { now = new Date(), staleDays 
     || Date.parse(a.updated_at) - Date.parse(b.updated_at)
     || a.number - b.number).map(pr => ({
     number: pr.number, draft: Boolean(pr.draft), url: pr.html_url,
-    head: pr.head.sha, updatedAt: pr.updated_at, ci: 'not-inspected',
+    head: pr.head.sha, base: pr.base?.ref, baseSha: pr.base?.sha, baseRepo: pr.base?.repo?.full_name,
+    headRepo: pr.head?.repo?.full_name, headRef: pr.head?.ref, updatedAt: pr.updated_at, ci: 'not-inspected',
     ciDiagnosis: diagnoseChecks([], [], { notInspected: true }),
   }));
   return { repo, counts, inventory, priority };
@@ -290,7 +292,7 @@ export async function planSuccessorAdvisory(repo, inventory, nominations, compar
   return result;
 }
 
-export async function collectPortfolio(repos, getJson, { now = new Date(), days = 7, staleDays = 3, maxPages = 20, inspect = 5, successorNominations = null } = {}) {
+export async function collectPortfolio(repos, getJson, { now = new Date(), days = 7, staleDays = 3, maxPages = 20, inspect = 5, successorNominations = null, delivery = false } = {}) {
   if (successorNominations !== null && (typeof successorNominations !== 'object'
       || Array.isArray(successorNominations)
       || Object.keys(successorNominations).some(repo => !repos.includes(repo)))) {
@@ -333,11 +335,126 @@ export async function collectPortfolio(repos, getJson, { now = new Date(), days 
         if (!verified.get(row.predecessor) || !verified.get(row.successor)) row.action = 'keep';
       }
     }
+    if (delivery) report.delivery = await collectDelivery(repo, getJson, { since: since.toISOString(), until: now.toISOString(), maxPages });
     reports.push(report);
   }
   return { generatedAt: now.toISOString(), since: since.toISOString(),
     caveat: 'Read-only snapshot, checks are advisory. Passing observed checks do not certify required contexts, reviews, merged state, or deployment.',
     reports };
+}
+
+// Advisory-only snapshot join; never uses plan input to authorize or perform a mutation.
+const PLAN_ACTIONS = new Set(['qualify-draft','resolve-base','verify-ancestry','verify-release-gates',
+  'resolve-ambiguous-parent','wait-parent','reconcile-divergence','review-convergence','blocked-by-parent']);
+const IDENTITY_FIELDS = ['base','baseSha','baseRepo','headRepo','headRef'];
+function validIdentity(row) {
+  return typeof row.draft === 'boolean' && /^[a-f0-9]{40}$/.test(row.head ?? '') && /^[a-f0-9]{40}$/.test(row.baseSha ?? '') &&
+    ['base','headRef'].every(k => typeof row[k] === 'string' && row[k].length > 0) &&
+    ['baseRepo','headRepo'].every(k => typeof row[k] === 'string' &&
+      /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(row[k]));
+}
+function matchIdentity(observed, planned, strict) {
+  return observed?.head === planned.head &&
+    (!strict || (observed.draft === planned.draft && IDENTITY_FIELDS.every(k => ['baseRepo','headRepo'].includes(k)
+      ? observed[k].toLowerCase() === planned[k].toLowerCase() : observed[k] === planned[k])));
+}
+function checkFresh(stamp, now) {
+  const time = typeof stamp === 'string' ? Date.parse(stamp) : NaN;
+  if (!Number.isFinite(time) || !Number.isFinite(now) || time > now || now-time > 15*60*1000)
+    throw new Error('Integration plan requires fresh inventory timestamp (15 minute maximum)');
+}
+export function attachIntegrationPlan(data, plan, {requireFresh=false, now=new Date()}={}) {
+  if (requireFresh) {
+    checkFresh(data.generatedAt, now.getTime());
+    checkFresh(plan?.generatedAt, now.getTime());
+    const seenRepos = new Set();
+    for (const report of data.reports) {
+      validateRepositories(report.repo);
+      const repoKey=report.repo.toLowerCase();
+      if (seenRepos.has(repoKey)) throw new Error('Duplicate inventory repository');
+      seenRepos.add(repoKey);
+      const seen = new Set();
+      for (const row of report.priority) {
+        if (seen.has(row.number)) throw new Error('Duplicate inventory observation');
+        seen.add(row.number);
+        if (!validIdentity(row) || row.baseRepo.toLowerCase() !== repoKey) throw new Error('Invalid inventory identity');
+      }
+    }
+  }
+  if (!Array.isArray(plan?.repositories)) throw new Error('Invalid integration plan');
+  const byRepo = new Map();
+  for (const repo of plan.repositories) {
+    if (!repo || typeof repo.repo !== 'string' || !Array.isArray(repo.ordered) || !Array.isArray(repo.cycle_or_blocked))
+      throw new Error('Invalid integration plan repository');
+    validateRepositories(repo.repo);
+    if (repo.repo.includes(',')) throw new Error('Invalid integration plan repository');
+    const repoKey = repo.repo.toLowerCase();
+    if (byRepo.has(repoKey)) throw new Error('Duplicate integration plan repository');
+    const byNumber = new Map();
+    for (const row of repo.ordered) {
+      if (!row || !Number.isSafeInteger(row.number) || row.number < 1 ||
+          typeof row.head !== 'string' || !/^[a-f0-9]{40}$/.test(row.head) || !PLAN_ACTIONS.has(row.action))
+        throw new Error('Invalid integration plan entry');
+      if (byNumber.has(row.number)) throw new Error('Duplicate integration plan PR');
+      // Scheduler emits topological order. Forward, missing and repeated edges
+      // are invalid evidence, not reasons to infer a dependency.
+      if (!Array.isArray(row.parents) || new Set(row.parents).size !== row.parents.length ||
+          row.parents.some(parent => !Number.isSafeInteger(parent) || !byNumber.has(parent)))
+        throw new Error('Invalid integration plan parent order');
+      if (requireFresh && (!validIdentity(row) || row.baseRepo.toLowerCase() !== repoKey))
+        throw new Error('Invalid integration plan identity');
+      byNumber.set(row.number, {head: row.head, action: row.action, parents: row.parents, draft: row.draft,
+        ...Object.fromEntries(IDENTITY_FIELDS.map(k=>[k,row[k]]))});
+    }
+    for (const number of repo.cycle_or_blocked) {
+      if (!Number.isSafeInteger(number) || number < 1) throw new Error('Invalid cycle PR');
+      if (byNumber.has(number)) throw new Error('Duplicate integration plan PR');
+      // Old scheduler snapshots omit the cycle head; never treat this as exact-head evidence.
+      byNumber.set(number, {head: null, action: 'cycle-plan-needs-refresh'});
+    }
+    byRepo.set(repoKey, byNumber);
+  }
+  return {...data, reports: data.reports.map(report => ({...report,
+    integrationRoots: exactHeadIntegrationRoots(report.priority, byRepo.get(report.repo.toLowerCase()), requireFresh),
+    priority: report.priority.map(pr => {
+      const match = byRepo.get(report.repo.toLowerCase())?.get(pr.number);
+      const integrationAction = !match ? 'not-in-plan' : match.head === null ? match.action
+        : match.head !== pr.head ? 'stale-plan-head' : !matchIdentity(pr,match,requireFresh) ? 'stale-plan-identity' : match.action;
+      return {...pr, integrationAction};
+    }),
+  }))};
+}
+
+// Attribution uses only observed open PRs with matching plan heads. A stale
+// intermediate cuts the path; no merge or readiness authorization is implied.
+function exactHeadIntegrationRoots(priority, plan, strict) {
+  if (!plan) return [];
+  const observed = new Map(priority.map(pr => [pr.number, pr]));
+  const children = new Map();
+  for (const [number, row] of plan) {
+    if (row.head === null || !matchIdentity(observed.get(number), row, strict) ||
+        row.action !== 'blocked-by-parent') continue;
+    for (const parent of row.parents) {
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(number);
+    }
+  }
+  const roots = [];
+  for (const [number, row] of plan) {
+    if (row.head === null || !matchIdentity(observed.get(number), row, strict) ||
+        row.parents.length !== 0 || row.action === 'blocked-by-parent') continue;
+    const seen = new Set();
+    const pending = [...(children.get(number) ?? [])];
+    while (pending.length) {
+      const child = pending.pop();
+      if (seen.has(child)) continue;
+      seen.add(child);
+      for (const next of children.get(child) ?? []) pending.push(next);
+    }
+    if (seen.size) roots.push({number, head:row.head, action:row.action,
+      blockedDescendants:[...seen].sort((a,b)=>a-b)});
+  }
+  return roots.sort((a,b)=>b.blockedDescendants.length-a.blockedDescendants.length || a.number-b.number);
 }
 
 export function formatMarkdown(data, { show = 10 } = {}) {
@@ -353,10 +470,26 @@ export function formatMarkdown(data, { show = 10 } = {}) {
     lines.push(`| ${r.repo} | ${r.counts.created} | ${r.counts.merged} | ${r.counts.open} | ${r.counts.closedUnmerged} | ${r.inventory.open} | ${r.inventory.draft} | ${r.inventory.stale} |`);
   }
   lines.push('');
+  if (data.reports.some(r => r.delivery)) {
+    lines.push('### Observed merge events (not deployments)', '', 'UTC half-open reporting window; includes earlier-created PRs. Non-atomic GitHub observation; creation-to-merge lead time, nearest rank.', '', '| Repository | Merged in window | P50 hours | P90 hours |', '|---|---:|---:|---:|');
+    for (const r of data.reports) {
+      const d = r.delivery;
+      lines.push(d ? `| ${r.repo} | ${d.merged} | ${d.leadTimeHours.p50 ?? 'N/A'} | ${d.leadTimeHours.p90 ?? 'N/A'} |` : `| ${r.repo} | N/A | N/A | N/A |`);
+    }
+    lines.push('');
+  }
   for (const r of data.reports) {
     lines.push(`## ${r.repo}`, 'Priority queue (non-draft first, then oldest updates). No merge authorization implied.', '');
+    if (r.integrationRoots?.length) {
+      lines.push('Exact-head blocking roots (advisory; descendant counts may overlap across roots):');
+      for (const root of r.integrationRoots.slice(0, show)) {
+        lines.push(`- #${root.number} | head \`${root.head.slice(0,12)}\` | ${root.action} | ${root.blockedDescendants.length} matching blocked descendants`);
+      }
+      lines.push('');
+    }
     for (const p of r.priority.slice(0, show)) {
       lines.push(`- [#${p.number}](${p.url}) ${p.draft ? 'draft' : 'review'} | updated ${p.updatedAt} | head \`${p.head.slice(0,12)}\` | CI: ${p.ci} | Diagnosis: ${p.ciDiagnosis.category} | Next: ${p.ciDiagnosis.nextAction}`);
+      if (p.integrationAction) lines.push(`  Integration plan (advisory): ${p.integrationAction}`);
       if (p.ciDiagnosis.attentionChecks?.length) {
         const checks = p.ciDiagnosis.attentionChecks.map(check => {
           const label = escapeEvidenceLabel(check.name);
@@ -430,8 +563,8 @@ async function main(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (!['--repos', '--days', '--stale-days', '--max-pages', '--inspect', '--show', '--format', '--successor-nominations'].includes(k) || !argv[i + 1]) {
-      throw new Error(`Invalid argument ${k}; expected --repos/--days/--stale-days/--max-pages/--inspect/--show/--format/--successor-nominations followed by value`);
+    if (!['--repos', '--days', '--stale-days', '--max-pages', '--inspect', '--show', '--format', '--successor-nominations', '--integration-plan', '--delivery'].includes(k) || !argv[i + 1]) {
+      throw new Error(`Invalid argument ${k}; expected --repos/--days/--stale-days/--max-pages/--inspect/--show/--format/--successor-nominations/--integration-plan/--delivery followed by value`);
     }
     opts[k] = argv[++i];
   }
@@ -445,7 +578,13 @@ async function main(argv) {
   if (!['markdown', 'json'].includes(format)) throw new Error('Format must be markdown or json');
   const successorNominations = opts['--successor-nominations']
     ? await readSuccessorNominations(opts['--successor-nominations']) : null;
-  const data = await collectPortfolio(repos, apiGet, { days, staleDays, maxPages, inspect, successorNominations });
+  const delivery = opts['--delivery'] ?? 'false';
+  if (!['true', 'false'].includes(delivery)) throw new Error('Delivery must be true or false');
+  let data = await collectPortfolio(repos, apiGet, { days, staleDays, maxPages, inspect, successorNominations, delivery: delivery === 'true' });
+  if (opts['--integration-plan']) {
+    const {readFile} = await import('node:fs/promises');
+    data = attachIntegrationPlan(data, JSON.parse(await readFile(opts['--integration-plan'], 'utf8')), {requireFresh:true});
+  }
   process.stdout.write((format === 'json' ? JSON.stringify(data, null, 2) : formatMarkdown(data, { show })) + '\n');
 }
 
