@@ -263,7 +263,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 		if e != nil {
 			return nil, e
 		}
-		if string(l["summary"]) != "false" || !(string(l["allowlist"]) == "null" || string(l["allowlist"]) == "[]") {
+		if string(l["summary"]) != "false" || (string(l["allowlist"]) != "null" && string(l["allowlist"]) != "[]") {
 			return nil, errors.New("unexpected OSV license mode")
 		}
 	}
