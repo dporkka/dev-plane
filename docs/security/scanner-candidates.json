@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "platform": "linux/amd64",
+  "status": "candidate-only",
+  "digest_source": "Pinned upstream release metadata; OSV SLSA provenance and Syft/Grype/Cosign/OPA signed release asset identity verified; execution admission remains disabled",
+  "entries": [
+    {
+      "name": "gitleaks",
+      "repository": "gitleaks/gitleaks",
+      "license": "MIT",
+      "tag": "v8.30.1",
+      "asset": "gitleaks_8.30.1_linux_x64.tar.gz",
+      "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+      "execution_admitted": false
+    },
+    {
+      "name": "osv-scanner",
+      "repository": "google/osv-scanner",
+      "license": "Apache-2.0",
+      "tag": "v2.7.1",
+      "asset": "osv-scanner_linux_amd64",
+      "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8",
+      "execution_admitted": false,
+      "provenance": {
+        "status": "verified",
+        "source_commit": "02f96a40691c2d155fdda799af436e111231e365",
+        "source_ref": "refs/tags/v2.7.1",
+        "predicate_type": "https://slsa.dev/provenance/v0.2",
+        "certificate_identity": "https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@refs/tags/v2.1.0",
+        "bundle_sha256": "7e07392792f013c036543008bb744272e384a88421a43a2b3dafa6da954589a6",
+        "verification_sha256": "94a50851eb29a0f202b5d2fcc52de56e1c1a8469564774e8505fe2accbfb10b9",
+        "offline_fixture": "real npm clean exit 0, positive exit 1, missing database exit 127; narrow upstream test corpus only",
+        "fixture_database_sha256": "d732cd2ce38a41171534027c424262a501680b08b00dd9374c417e6f401e8989"
+      }
+    },
+    {
+      "name": "syft",
+      "repository": "anchore/syft",
+      "license": "Apache-2.0",
+      "tag": "v1.57.2",
+      "asset": "syft_1.57.2_linux_amd64.tar.gz",
+      "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b",
+      "execution_admitted": false,
+      "release_verification": {
+        "status": "github-signed-release-and-asset-verified",
+        "source_commit": "a5c42f5af1040a4479567afdcd46c9d50aaeed61",
+        "verification_record_sha256": "7aad81da4cc09a63511e10a35ecffdf484ecf566d51161af0d52ac2db4809207",
+        "execution_fixture": "synthetic npm SBOM generated; expected package confirmed",
+        "executable_sha256": "17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5"
+      }
+    },
+    {
+      "name": "grype",
+      "repository": "anchore/grype",
+      "license": "Apache-2.0",
+      "tag": "v0.122.1",
+      "asset": "grype_0.122.1_linux_amd64.tar.gz",
+      "sha256": "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538",
+      "execution_admitted": false,
+      "release_verification": {
+        "status": "github-signed-release-and-asset-verified",
+        "source_commit": "7f47ebe808ea6c8162d3bc630efc237c533c545c",
+        "verification_record_sha256": "02b4328ba46dc87e8d4a3070b7269674291add694af5fd22db794f6b7639ad62",
+        "execution_fixture": "exact Syft SBOM consumed; missing offline database rejected",
+        "executable_sha256": "322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b"
+      }
+    },
+    {
+      "name": "cosign",
+      "repository": "sigstore/cosign",
+      "license": "Apache-2.0",
+      "tag": "v3.1.6",
+      "asset": "cosign-linux-amd64",
+      "sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6",
+      "execution_admitted": false,
+      "release_verification": {
+        "status": "github-signed-release-and-asset-verified",
+        "source_commit": "859cd19d53aa3ad500ece5640efdc577e6243afb",
+        "verification_record_sha256": "69cea61b8b871374d9ac2311ccb443399138719555a16683a3d2236d5b18e26f",
+        "execution_fixture": "local test key exact SBOM verified and tamper rejected; no tlog; exceeds generic executable cap",
+        "executable_sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+      }
+    },
+    {
+      "name": "opa",
+      "repository": "open-policy-agent/opa",
+      "license": "Apache-2.0",
+      "tag": "v1.23.0",
+      "asset": "opa_linux_amd64_static",
+      "sha256": "5a3fe2aee94c370a5cdf59acca2101e2a48ae17d2cf911d45f0af6cdd3fe4e6a",
+      "execution_admitted": false,
+      "release_verification": {
+        "status": "github-signed-release-and-asset-verified",
+        "source_commit": "7c0ba9de299900febb624e46c8255fdf97847b12",
+        "verification_record_sha256": "33425e39b5b165afbad4d6bc5af85c232a7fb9129c7c7f53492a52625a54ed15",
+        "executable_sha256": "5a3fe2aee94c370a5cdf59acca2101e2a48ae17d2cf911d45f0af6cdd3fe4e6a",
+        "execution_fixture": "isolated synthetic Rego allow/deny both matched; admission disabled"
+      }
+    },
+    {
+      "name": "conftest",
+      "repository": "open-policy-agent/conftest",
+      "license": "Apache-2.0",
+      "tag": "v0.71.1",
+      "asset": "conftest_0.71.1_Linux_x86_64.tar.gz",
+      "sha256": "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985",
+      "execution_admitted": false
+    },
+    {
+      "name": "ast-grep",
+      "repository": "ast-grep/ast-grep",
+      "license": "MIT",
+      "tag": "0.51.3",
+      "asset": "app-x86_64-unknown-linux-gnu.zip",
+      "sha256": "22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47",
+      "execution_admitted": false
+    }
+  ]
+}
