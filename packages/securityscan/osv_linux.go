@@ -11,12 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/mod/semver"
 	"io"
+	"math"
 	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,13 +52,27 @@ func validOSVIdentity(s string) bool {
 var npmNamePattern = regexp.MustCompile(`^(?:@[a-z0-9._-]+/)?[a-z0-9._-]+$`)
 var npmVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
 
+func validNPMVersion(v string) bool { return npmVersionPattern.MatchString(v) && semver.IsValid("v"+v) }
+func compareNPMVersion(a, b string) int {
+	if a == "0" {
+		if b == "0" {
+			return 0
+		}
+		return -1
+	}
+	if b == "0" {
+		return 1
+	}
+	return semver.Compare("v"+a, "v"+b)
+}
+
 func osvInventory(expected []OSVPackage) (map[OSVPackage]bool, error) {
 	if len(expected) == 0 || len(expected) > 10000 {
 		return nil, errors.New("invalid expected npm inventory size")
 	}
 	m := make(map[OSVPackage]bool, len(expected))
 	for _, p := range expected {
-		if !validOSVIdentity(p.Name) || !validOSVIdentity(p.Version) || !npmNamePattern.MatchString(p.Name) || !npmVersionPattern.MatchString(p.Version) || m[p] {
+		if !validOSVIdentity(p.Name) || !validOSVIdentity(p.Version) || !npmNamePattern.MatchString(p.Name) || !validNPMVersion(p.Version) || m[p] {
 			return nil, errors.New("invalid or duplicate expected npm package")
 		}
 		m[p] = true
@@ -220,38 +237,52 @@ func validateOSVDatabase(raw []byte) error {
 	if len(raw) == 0 || len(raw) > maxSnapshotBytes {
 		return errors.New("invalid OSV database size")
 	}
-	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil {
-		return errors.New("invalid OSV database archive")
+	_, _, err := validateOSVArchive(context.Background(), bytes.NewReader(raw), int64(len(raw)), 100000, 256<<20)
+	return err
+}
+
+func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, maxRecords int, maxExpanded uint64) (int, uint64, error) {
+	if err := preflightZIPDirectory(ctx, reader, size, maxRecords); err != nil {
+		return 0, 0, err
 	}
-	if len(z.File) == 0 || len(z.File) > 100000 {
-		return errors.New("invalid OSV database record count")
+	z, err := zip.NewReader(reader, size)
+	if err != nil {
+		return 0, 0, errors.New("invalid OSV database archive")
+	}
+	if len(z.File) == 0 || len(z.File) > maxRecords {
+		return 0, 0, errors.New("invalid OSV database record count")
 	}
 	var total uint64
 	seen := map[string]bool{}
 	for _, f := range z.File {
-		if strings.ContainsAny(f.Name, "\\:\x00\r\n") || path.Base(f.Name) != f.Name || !strings.HasSuffix(f.Name, ".json") || !f.Mode().IsRegular() || seen[f.Name] || f.UncompressedSize64 == 0 || f.UncompressedSize64 > 4<<20 || f.UncompressedSize64 > (256<<20)-total {
-			return errors.New("invalid OSV database member or expansion budget")
+		if err := ctx.Err(); err != nil {
+			return 0, 0, err
+		}
+		if strings.ContainsAny(f.Name, "\\:\x00\r\n") || path.Base(f.Name) != f.Name || !strings.HasSuffix(f.Name, ".json") || !f.Mode().IsRegular() || seen[f.Name] || f.UncompressedSize64 == 0 || f.UncompressedSize64 > 4<<20 || f.UncompressedSize64 > maxExpanded-total {
+			return 0, 0, errors.New("invalid OSV database member or expansion budget")
 		}
 		seen[f.Name] = true
 		total += f.UncompressedSize64
 		member, err := f.Open()
 		if err != nil {
-			return errors.New("unreadable OSV database member")
+			return 0, 0, errors.New("unreadable OSV database member")
 		}
 		data, readErr := io.ReadAll(io.LimitReader(member, int64(f.UncompressedSize64)+1))
 		closeErr := member.Close()
 		if readErr != nil || closeErr != nil || uint64(len(data)) != f.UncompressedSize64 {
-			return errors.New("corrupt OSV database member")
+			return 0, 0, errors.New("corrupt OSV database member")
 		}
 		if err = validateOSVJSON(data); err != nil {
-			return errors.New("invalid OSV database JSON")
+			return 0, 0, errors.New("invalid OSV database JSON")
 		}
 		var record struct {
 			ID       string `json:"id"`
 			Affected []struct {
-				Package  struct{ Ecosystem, Name string } `json:"package"`
-				Versions []string                         `json:"versions"`
+				Package struct {
+					Ecosystem, Name string
+					PURL            json.RawMessage `json:"purl"`
+				} `json:"package"`
+				Versions []string `json:"versions"`
 				Ranges   []struct {
 					Type   string              `json:"type"`
 					Events []map[string]string `json:"events"`
@@ -259,40 +290,51 @@ func validateOSVDatabase(raw []byte) error {
 			} `json:"affected"`
 		}
 		if json.Unmarshal(data, &record) != nil || !validOSVIdentity(record.ID) || record.ID+".json" != f.Name || len(record.Affected) == 0 {
-			return errors.New("invalid OSV database advisory identity")
+			return 0, 0, errors.New("invalid OSV database advisory identity")
 		}
 		for _, a := range record.Affected {
 			if a.Package.Ecosystem != "npm" || !npmNamePattern.MatchString(a.Package.Name) || (len(a.Versions) == 0 && len(a.Ranges) == 0) {
-				return errors.New("invalid OSV database ecosystem")
+				return 0, 0, errors.New("invalid OSV database ecosystem")
+			}
+			if a.Package.PURL != nil {
+				decoded, e := url.PathUnescape(osvString(a.Package.PURL))
+				if e != nil || decoded != "pkg:npm/"+a.Package.Name {
+					return 0, 0, errors.New("OSV advisory package URL identity mismatch")
+				}
 			}
 			for _, v := range a.Versions {
-				if !npmVersionPattern.MatchString(v) {
-					return errors.New("unsupported OSV explicit version")
+				if !validNPMVersion(v) {
+					return 0, 0, errors.New("unsupported OSV explicit version")
 				}
 			}
 			for _, r := range a.Ranges {
 				if r.Type != "SEMVER" || len(r.Events) == 0 {
-					return errors.New("unsupported OSV range")
+					return 0, 0, errors.New("unsupported OSV range")
 				}
 				open := false
+				var previous string
+				inclusive := false
 				for _, event := range r.Events {
 					if len(event) != 1 {
-						return errors.New("invalid OSV range event")
+						return 0, 0, errors.New("invalid OSV range event")
 					}
 					for k, v := range event {
 						switch k {
 						case "introduced":
-							if open || (v != "0" && !npmVersionPattern.MatchString(v)) {
-								return errors.New("invalid OSV introduction")
+							if open || (v != "0" && !validNPMVersion(v)) || (previous != "" && (v == "0" || compareNPMVersion(v, previous) < 0 || (inclusive && compareNPMVersion(v, previous) == 0))) {
+								return 0, 0, errors.New("invalid OSV introduction")
 							}
 							open = true
+							previous = v
 						case "fixed", "last_affected", "limit":
-							if !open || !npmVersionPattern.MatchString(v) {
-								return errors.New("invalid OSV range endpoint")
+							if !open || !validNPMVersion(v) || compareNPMVersion(v, previous) < 0 || (k != "last_affected" && compareNPMVersion(v, previous) == 0) {
+								return 0, 0, errors.New("invalid OSV range endpoint")
 							}
 							open = false
+							previous = v
+							inclusive = k == "last_affected"
 						default:
-							return errors.New("unsupported OSV range event")
+							return 0, 0, errors.New("unsupported OSV range event")
 						}
 					}
 				}
@@ -300,7 +342,7 @@ func validateOSVDatabase(raw []byte) error {
 
 		}
 	}
-	return nil
+	return len(z.File), total, nil
 }
 func osvObject(raw []byte, allowed ...string) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage
@@ -417,7 +459,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 				return nil, e
 			}
 			for _, item := range groups {
-				if _, e = osvObject(item, "ids", "aliases", "max_severity", "experimental_analysis"); e != nil {
+				if _, e = osvObject(item, "ids", "aliases", "max_severity"); e != nil {
 					return nil, e
 				}
 			}
@@ -454,7 +496,7 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 			}
 			grouped := map[string]bool{}
 			for _, item := range groups {
-				m, e := osvObject(item, "ids", "aliases", "max_severity", "experimental_analysis")
+				m, e := osvObject(item, "ids", "aliases", "max_severity")
 				if e != nil {
 					return nil, e
 				}
@@ -484,6 +526,10 @@ func parseOSVNPMReport(exit int, raw []byte, expected []OSVPackage) (*ScanResult
 					var severity string
 					if json.Unmarshal(raw, &severity) != nil || string(raw) == "null" {
 						return nil, errors.New("invalid OSV severity metadata")
+					}
+					v, e := strconv.ParseFloat(severity, 64)
+					if e != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 10 {
+						return nil, errors.New("invalid OSV severity score")
 					}
 				}
 			}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 )
@@ -14,6 +15,8 @@ import (
 // a general npm resolver. Reject nested installs, aliases, local packages and
 // workspaces rather than silently undercounting them. It inventories the
 // pinned lockfile bytes, not the installed filesystem or a build artifact.
+// All listed package entries are in scope, including unreachable entries;
+// absent resolved URLs do not authenticate registry artifacts.
 func deriveFlatNPMInventory(raw []byte) ([]OSVPackage, error) {
 	if err := validateOSVJSON(raw); err != nil {
 		return nil, err
@@ -63,14 +66,14 @@ func deriveFlatNPMInventory(raw []byte) ([]OSVPackage, error) {
 		if v, ok := entry["name"]; ok && osvString(v) != name {
 			return nil, errors.New("npm aliases unsupported")
 		}
+		version := osvString(entry["version"])
 		if v, ok := entry["resolved"]; ok {
 			u, e := url.Parse(osvString(v))
-			if e != nil || u.Scheme != "https" || u.Host != "registry.npmjs.org" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+			if e != nil || u.Scheme != "https" || u.Host != "registry.npmjs.org" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery || u.Path != "/"+name+"/-/"+path.Base(name)+"-"+version+".tgz" || strings.Contains(strings.ToLower(u.EscapedPath()), "%2f") || strings.Contains(strings.ToLower(u.EscapedPath()), "%5c") {
 				return nil, errors.New("unsupported npm package origin")
 			}
 		}
-		version := osvString(entry["version"])
-		if !npmVersionPattern.MatchString(version) {
+		if !validNPMVersion(version) {
 			return nil, errors.New("unsupported npm version")
 		}
 		result = append(result, OSVPackage{Name: name, Version: version})
@@ -87,7 +90,7 @@ func deriveFlatNPMInventory(raw []byte) ([]OSVPackage, error) {
 					return nil, errors.New("invalid npm dependency graph")
 				}
 				for name, spec := range deps {
-					if !npmVersionPattern.MatchString(spec) || names[name] != spec {
+					if !validNPMVersion(spec) || names[name] != spec {
 						return nil, errors.New("unsupported or inconsistent exact npm dependency edge")
 					}
 				}

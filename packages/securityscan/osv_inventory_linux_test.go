@@ -18,6 +18,9 @@ func TestDeriveFlatNPMInventory(t *testing.T) {
 		{"missing root", `{"lockfileVersion":3,"packages":{"node_modules/example":{"version":"1.0.0"}}}`, false, 0},
 		{"wrong spec", `{"lockfileVersion":3,"packages":{"":{"dependencies":{"example":"2.0.0"}},"node_modules/example":{"version":"1.0.0"}}}`, false, 0},
 		{"missing dependency", `{"lockfileVersion":3,"packages":{"":{"dependencies":{"missing":"1.0.0"}},"node_modules/example":{"version":"1.0.0"}}}`, false, 0},
+		{"encoded separator", `{"lockfileVersion":3,"packages":{"":{},"node_modules/example":{"version":"1.0.0","resolved":"https://registry.npmjs.org/example%2F-/example-1.0.0.tgz"}}}`, false, 0},
+		{"scoped registry", `{"lockfileVersion":3,"packages":{"":{},"node_modules/@scope/pkg":{"version":"2.0.0","resolved":"https://registry.npmjs.org/@scope/pkg/-/pkg-2.0.0.tgz"}}}`, true, 1},
+		{"wrong tarball", `{"lockfileVersion":3,"packages":{"":{},"node_modules/example":{"version":"1.0.0","resolved":"https://registry.npmjs.org/other/-/other-1.0.0.tgz"}}}`, false, 0},
 		{"nonregistry", `{"lockfileVersion":3,"packages":{"":{},"node_modules/example":{"version":"1.0.0","resolved":"file:../example"}}}`, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
