@@ -9,6 +9,20 @@ import (
 
 func TestCommercialSaaSCapabilityPlanning(t *testing.T) {
 	cases := map[string][]string{
+		"pricing-catalog":       {"billing", "audit"},
+		"pricing-estimates":     {"pricing-catalog", "usage-metering"},
+		"payment-ledger":        {"billing", "audit"},
+		"refund-reconciliation": {"payment-ledger", "payment-recovery"},
+		"usage-history":         {"usage-metering", "payment-ledger"},
+		"referral-attribution":  {"organizations", "audit"},
+		"affiliate-commissions": {"referral-attribution", "payment-ledger", "refund-reconciliation"},
+		"partner-payouts":       {"affiliate-commissions", "approvals"},
+		"developer-portal":      {"identity-api-keys", "usage-history", "api-client"},
+		"reseller-management":   {"affiliate-commissions", "entitlements"},
+		"white-label-branding":  {"organizations", "files"},
+		"report-sharing":        {"reporting", "files", "audit"},
+		"commercial-screens":    {"pricing-estimates", "billing-portal", "usage-history"},
+
 		"onboarding":               {"organizations", "notifications"},
 		"entitlements":             {"billing", "authorization"},
 		"usage-metering":           {"entitlements", "audit"},
