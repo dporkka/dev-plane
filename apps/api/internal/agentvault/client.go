@@ -41,6 +41,11 @@ func NewClient(baseURL, authToken string) *Client {
 		authToken: authToken,
 		httpClient: &http.Client{
 			Timeout: 3 * time.Second,
+			// A configured capture endpoint is a trust boundary. Do not forward
+			// credentials or event contents to a redirect destination.
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
