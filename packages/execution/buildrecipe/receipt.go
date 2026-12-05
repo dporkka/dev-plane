@@ -50,6 +50,13 @@ func (r CheckpointReceipt) SigningBytes() ([]byte, error) {
 // against the authoritative epoch and resolve the signed custody reference.
 // It neither issues credentials nor authorizes publication or execution.
 func VerifyCheckpointReceipt(recipe Recipe, r CheckpointReceipt, expected execution.EffectIntent, current execution.Activation, key ed25519.PublicKey, signature []byte, artifact io.Reader) error {
+	if err := verifyCheckpointSignature(recipe, r, expected, current, key, signature); err != nil {
+		return err
+	}
+	return verifyCheckpointArtifact(r, artifact)
+}
+
+func verifyCheckpointSignature(recipe Recipe, r CheckpointReceipt, expected execution.EffectIntent, current execution.Activation, key ed25519.PublicKey, signature []byte) error {
 	if err := expected.AuthorizeAgainst(current); err != nil {
 		return err
 	}
@@ -71,6 +78,10 @@ func VerifyCheckpointReceipt(recipe Recipe, r CheckpointReceipt, expected execut
 	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, msg, signature) {
 		return fmt.Errorf("invalid checkpoint signature")
 	}
+	return nil
+}
+
+func verifyCheckpointArtifact(r CheckpointReceipt, artifact io.Reader) error {
 	if artifact == nil {
 		return fmt.Errorf("artifact reader required")
 	}
