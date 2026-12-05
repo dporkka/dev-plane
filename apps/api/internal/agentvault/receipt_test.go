@@ -42,7 +42,8 @@ func TestScopedTaskReceiptVersionAndStableIdentity(t *testing.T) {
 			return
 		}
 		captures <- payload
-		w.WriteHeader(http.StatusOK)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": keyedCapturePath(payload["external_id"].(string))})
 	}))
 	defer server.Close()
 	c := NewScopedClient(server.URL, "fixture-token", projectA, "factory")
