@@ -99,7 +99,7 @@ func (c *Client) logEvent(ctx context.Context, event Event) error {
 	if err != nil {
 		return fmt.Errorf("post agentvault capture: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("agentvault capture returned status %d", resp.StatusCode)
@@ -114,10 +114,10 @@ func renderEventText(event Event) string {
 		b.WriteString("\n\n")
 	}
 	b.WriteString("## Event Metadata\n\n")
-	b.WriteString(fmt.Sprintf("- Type: %s\n", event.Type))
-	b.WriteString(fmt.Sprintf("- Created: %s\n", event.CreatedAt.UTC().Format(time.RFC3339)))
+	_, _ = fmt.Fprintf(&b, "- Type: %s\n", event.Type)
+	_, _ = fmt.Fprintf(&b, "- Created: %s\n", event.CreatedAt.UTC().Format(time.RFC3339))
 	if event.ExternalID != "" {
-		b.WriteString(fmt.Sprintf("- External ID: %s\n", event.ExternalID))
+		_, _ = fmt.Fprintf(&b, "- External ID: %s\n", event.ExternalID)
 	}
 	keys := make([]string, 0, len(event.Metadata))
 	for key := range event.Metadata {
@@ -125,7 +125,7 @@ func renderEventText(event Event) string {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		b.WriteString(fmt.Sprintf("- %s: %v\n", key, event.Metadata[key]))
+		_, _ = fmt.Fprintf(&b, "- %s: %v\n", key, event.Metadata[key])
 	}
 	return b.String()
 }

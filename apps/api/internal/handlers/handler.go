@@ -30,7 +30,7 @@ type Handler struct {
 	db               *sql.DB
 	logger           *slog.Logger
 	eventBus         EventPublisher
-	agentVault       *agentvaultclient.Client
+	agentVaultOutbox *agentvaultclient.Outbox
 	capabilityKernel *capability.Kernel
 	runtimeProviders map[string]runtimes.Provider
 	secretManager    *secrets.Manager
@@ -74,7 +74,7 @@ func (h *Handler) WithEventPublisher(pub EventPublisher) *Handler {
 
 // WithAgentVault enables optional durable event logging to AgentVault.
 func (h *Handler) WithAgentVault(client *agentvaultclient.Client) *Handler {
-	h.agentVault = client
+	h.agentVaultOutbox = agentvaultclient.NewOutbox(h.db, client)
 	return h
 }
 

@@ -33,7 +33,7 @@ func NewScopedClient(baseURL, authToken, allowedProjectID, vaultProject string) 
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
 		return nil
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback()) {
 		return nil
 	}
 	c := NewClient(baseURL, authToken)
@@ -45,8 +45,7 @@ func NewScopedClient(baseURL, authToken, allowedProjectID, vaultProject string) 
 	return c
 }
 
-// LogTaskCreated exports only a deterministic, project-bound receipt.
-func (c *Client) LogTaskCreated(ctx context.Context, r TaskCreatedReceipt) error {
+func (c *Client) validateTaskCreated(r TaskCreatedReceipt) error {
 	if c == nil || c.allowedProjectID == "" || r.ProjectID != c.allowedProjectID {
 		return fmt.Errorf("agentvault task receipt project not admitted")
 	}
@@ -57,6 +56,14 @@ func (c *Client) LogTaskCreated(ctx context.Context, r TaskCreatedReceipt) error
 	case "web", "voice", "dev-plan":
 	default:
 		return fmt.Errorf("agentvault task receipt source not admitted")
+	}
+	return nil
+}
+
+// LogTaskCreated exports only a deterministic, project-bound receipt.
+func (c *Client) LogTaskCreated(ctx context.Context, r TaskCreatedReceipt) error {
+	if err := c.validateTaskCreated(r); err != nil {
+		return err
 	}
 	return c.logEvent(ctx, Event{
 		Type:       "dev-plane.task.created",

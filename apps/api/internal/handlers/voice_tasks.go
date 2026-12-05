@@ -90,6 +90,5 @@ func (h *Handler) CreateVoiceTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.logAgentVaultTaskCreated(ctx, task, integrationTypeVoice)
 	respond.JSON(w, http.StatusCreated, task)
 }
