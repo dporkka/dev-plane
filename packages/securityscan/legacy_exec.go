@@ -52,8 +52,11 @@ func runLegacyScanner(ctx context.Context, binary string, args []string, workspa
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
 			output = nil
+			if scanErr == nil && exit != 0 {
+				scanErr = fmt.Errorf("scanner execution exited with exit %d", exit)
+			}
 			exit = -1
-			scanErr = fmt.Errorf("remove private scanner directory: %w", err)
+			scanErr = errors.Join(scanErr, fmt.Errorf("remove private scanner directory: %w", err))
 		}
 	}()
 	args = append(append([]string(nil), args[:len(args)-1]...), abs)

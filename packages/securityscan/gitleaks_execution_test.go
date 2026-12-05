@@ -49,3 +49,38 @@ func TestGitleaksRejectsEmptyWorkspace(t *testing.T) {
 		t.Fatal("empty workspace accepted")
 	}
 }
+
+func TestGitleaksSharedRunnerCleanupPreservesFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("requires non-root fixture")
+	}
+	for _, tc := range []struct{ name, body, expected string }{
+		{"successful process", "printf '[]'", ""},
+		{"failed process", "exit 2", "exit 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
+			t.Cleanup(func() {
+				paths, err := filepath.Glob(filepath.Join(dir, "scanner-private-*", "locked"))
+				if err != nil {
+					t.Error(err)
+				}
+				for _, path := range paths {
+					if err := os.Chmod(path, 0700); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			bin := filepath.Join(dir, "scanner")
+			script := "#!/bin/sh\nset -eu\nmkdir \"$TMPDIR/locked\"\ntouch \"$TMPDIR/locked/file\"\nchmod 500 \"$TMPDIR/locked\"\n" + tc.body + "\n"
+			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			result, err := (&GitleaksScanner{binary: bin}).Scan(context.Background(), ScanRequest{WorkspacePath: dir})
+			if result != nil || err == nil || !strings.Contains(err.Error(), "remove private scanner directory") || (tc.expected != "" && !strings.Contains(err.Error(), tc.expected)) {
+				t.Fatalf("expected cleanup and original failure: result=%v err=%v", result, err)
+			}
+		})
+	}
+}
