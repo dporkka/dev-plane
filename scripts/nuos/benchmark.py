@@ -120,6 +120,10 @@ def main():
     if args.thinlto:
         flags += ["-flto=thin", "-fuse-ld=lld"]
     with tempfile.TemporaryDirectory(prefix="nuos-probe-") as tmp:
+        snapshot = Path(tmp) / "allocator.c"
+        shutil.copyfile(source, snapshot)
+        source = snapshot
+        source_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
         executable = Path(tmp) / "probe"
         run([compiler, *flags, str(source), "-o", str(executable)], env)
         artifact = hashlib.sha256(executable.read_bytes()).hexdigest()
@@ -129,7 +133,7 @@ def main():
         result = {"schema": 1, "scope": "advisory microbenchmark", "kernel": platform.release(),
                   "machine": platform.machine(), "system": platform.system(), "host_profile": host_profile(),
                   "compiler": run([compiler, "--version"], {k:v for k,v in env.items() if k != "LD_PRELOAD"}).splitlines()[0],
-                  "flags": flags, "allocator": allocator, "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                  "flags": flags, "allocator": allocator, "source_sha256": source_sha256,
                   "artifact_sha256": artifact, "operations": OPS, "checksum": CHECKSUM, **summarize(values)}
         print(json.dumps(result, sort_keys=True))
 

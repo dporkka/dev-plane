@@ -58,7 +58,10 @@ restart limits, shutdown deadline and resource ownership. Reuse native Dinit
 service lifecycle probes; don't replace PID 1 with actors or render arbitrary
 host-shell strings. Need real Dinit/systemd adapter escaping and negative
 tests (cycle, missing dependency, readiness timeout, stale generation,
-restart storm, shutdown ordering). No new service renderer in this change.
+restart storm, shutdown ordering). The advisory RenderNuOSDinit renderer
+produces restricted process descriptions and has an opt-in native lifecycle
+fixture. Fresh direct loading is bounded to 32 services on any dependency
+path; no dependency preload or production activation authority is inferred.
 
 Compute: pinned minimal guest runtime, explicit CPU/memory/disk and no network
 by default. Build: same baseline plus pinned compiler/cache and offline recipe

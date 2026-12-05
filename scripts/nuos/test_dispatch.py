@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -25,12 +26,16 @@ class DispatchTests(unittest.TestCase):
                 parse_dispatch(bad, 1)
 
     def test_elf_reject_truncated_and_wrong_machine(self):
-        path = Path("/proc/self/exe")
-        raw = path.read_bytes()[:64]
-        if os.uname().machine == "x86_64":
-            self.assertEqual(check_elf_header(raw, 62)["machine"], 62)
-            with self.assertRaises(ValueError):
-                check_elf_header(raw, 183)
+        raw = bytearray(64)
+        raw[:7] = b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<HHI", raw, 16, 3, 62, 1)
+        struct.pack_into("<H", raw, 52, 64)
+        self.assertEqual(check_elf_header(raw, 62)["machine"], 62)
+        with self.assertRaises(ValueError):
+            check_elf_header(raw, 183)
+        struct.pack_into("<H", raw, 18, 183)
+        self.assertEqual(check_elf_header(raw, 183)["machine"], 183)
+        struct.pack_into("<H", raw, 18, 62)
         with self.assertRaises(ValueError):
             check_elf_header(raw[:20], 62)
         with self.assertRaises(ValueError):

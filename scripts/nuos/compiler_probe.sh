@@ -9,6 +9,8 @@ src=$1
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
+cp "$src" "$tmp/allocator.c"
+src="$tmp/allocator.c"
 sample() {
     value=$("./$1" 2>sample.stderr)
     test ! -s sample.stderr
