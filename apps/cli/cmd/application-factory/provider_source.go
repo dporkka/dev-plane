@@ -28,18 +28,19 @@ type sourcePin struct {
 	SHA256 string `json:"sha256"`
 }
 type sourcePolicy struct {
-	Version      int         `json:"version"`
-	Provider     string      `json:"provider"`
-	Repository   string      `json:"repository"`
-	RepositoryID int64       `json:"repository_id"`
-	Principal    string      `json:"principal"`
-	PrincipalID  int64       `json:"principal_id"`
-	Commit       string      `json:"commit"`
-	Tree         string      `json:"tree"`
-	License      string      `json:"license"`
-	Entitlement  string      `json:"entitlement"`
-	Files        []sourcePin `json:"files"`
-	policySHA256 string
+	Version       int         `json:"version"`
+	Provider      string      `json:"provider"`
+	Repository    string      `json:"repository"`
+	RepositoryID  int64       `json:"repository_id"`
+	Principal     string      `json:"principal"`
+	PrincipalID   int64       `json:"principal_id"`
+	Commit        string      `json:"commit"`
+	Tree          string      `json:"tree"`
+	License       string      `json:"license"`
+	Entitlement   string      `json:"entitlement"`
+	Files         []sourcePin `json:"files"`
+	policySHA256  string
+	authorization *sourceAuthorization
 }
 type sourceAPI interface {
 	get(context.Context, string, any) error
@@ -189,11 +190,37 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if p.authorization != nil {
+		var expire context.CancelFunc
+		ctx, expire = context.WithDeadline(ctx, p.authorization.ExpiresAt)
+		defer expire()
+	}
+	checkAuthority := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if p.authorization != nil && !time.Now().Before(p.authorization.ExpiresAt) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	request := func(endpoint string, out any) error {
+		if err := checkAuthority(); err != nil {
+			return err
+		}
+		if err := api.get(ctx, endpoint, out); err != nil {
+			return err
+		}
+		return checkAuthority()
+	}
+	if err := checkAuthority(); err != nil {
+		return "", err
+	}
 	var user struct {
 		Login string
 		ID    int64
 	}
-	if err = api.get(ctx, "user", &user); err != nil {
+	if err = request("user", &user); err != nil {
 		return "", err
 	}
 	if user.Login != p.Principal || user.ID != p.PrincipalID {
@@ -210,7 +237,7 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 		}
 		Permissions struct{ Pull bool }
 	}
-	if err = api.get(ctx, repoPath, &repo); err != nil {
+	if err = request(repoPath, &repo); err != nil {
 		return "", err
 	}
 	if repo.FullName != p.Repository || repo.ID != p.RepositoryID || !repo.Private || repo.Visibility != "private" || !repo.Permissions.Pull || repo.License.SPDX != p.License {
@@ -220,7 +247,7 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 		SHA  string
 		Tree struct{ SHA string }
 	}
-	if err = api.get(ctx, repoPath+"/git/commits/"+p.Commit, &commit); err != nil {
+	if err = request(repoPath+"/git/commits/"+p.Commit, &commit); err != nil {
 		return "", err
 	}
 	if commit.SHA != p.Commit || commit.Tree.SHA != p.Tree {
@@ -235,7 +262,7 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 		Truncated bool
 		Tree      []treeEntry
 	}
-	if err = api.get(ctx, repoPath+"/git/trees/"+p.Tree+"?recursive=1", &tree); err != nil {
+	if err = request(repoPath+"/git/trees/"+p.Tree+"?recursive=1", &tree); err != nil {
 		return "", err
 	}
 	if tree.SHA != p.Tree || tree.Truncated {
@@ -265,7 +292,7 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 			SHA, Encoding, Content string
 			Size                   int
 		}
-		if err = api.get(ctx, repoPath+"/git/blobs/"+pin.Blob, &blob); err != nil {
+		if err = request(repoPath+"/git/blobs/"+pin.Blob, &blob); err != nil {
 			return "", err
 		}
 		if blob.SHA != pin.Blob || blob.Encoding != "base64" || blob.Size != entry.Size {
@@ -293,16 +320,17 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 		}
 		files[pin.Path] = data
 	}
-	if err = ctx.Err(); err != nil {
+	if err = checkAuthority(); err != nil {
 		return "", err
 	}
 	// Receipt stays private, with the source. It describes acquisition only,
 	// not a premium entitlement, qualified provider, or deployable application.
 	receipt, err := json.MarshalIndent(struct {
-		Policy       sourcePolicy `json:"policy"`
-		Status       string       `json:"status"`
-		PolicySHA256 string       `json:"policy_sha256,omitempty"`
-	}{p, "source-resolved-unqualified", p.policySHA256}, "", "  ")
+		Policy        sourcePolicy         `json:"policy"`
+		Status        string               `json:"status"`
+		PolicySHA256  string               `json:"policy_sha256,omitempty"`
+		Authorization *sourceAuthorization `json:"authorization,omitempty"`
+	}{p, "source-resolved-unqualified", p.policySHA256, p.authorization}, "", "  ")
 	if err != nil {
 		return "", err
 	}
@@ -323,6 +351,9 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 	}
 	defer func() { _ = root.Close() }()
 	for name, data := range files {
+		if err = checkAuthority(); err != nil {
+			return "", err
+		}
 		if dir := path.Dir(name); dir != "." {
 			if err = root.MkdirAll(dir, 0700); err != nil {
 				return "", err
@@ -343,6 +374,9 @@ func resolvePrivateSource(ctx context.Context, p sourcePolicy, api sourceAPI, pa
 		if closeErr != nil {
 			return "", closeErr
 		}
+	}
+	if err = checkAuthority(); err != nil {
+		return "", err
 	}
 	complete = true
 	return workspace, nil

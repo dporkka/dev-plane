@@ -203,7 +203,7 @@ func TestPrivateSourceCLIRequiresIndependentContentPin(t *testing.T) {
 	if err = os.WriteFile(f, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	err = run([]string{"resolve-private-source", f, strings.Repeat("0", 64), parent}, strings.NewReader(""), &out)
+	err = run([]string{"resolve-private-source", f, strings.Repeat("0", 64), "unused-grant", parent}, strings.NewReader(""), &out)
 	if err == nil || !strings.Contains(err.Error(), "source policy digest mismatch") || out.Len() != 0 {
 		t.Fatalf("wrong pin did not fail at the policy boundary: %v", err)
 	}

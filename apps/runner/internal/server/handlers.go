@@ -102,7 +102,9 @@ func (h *Handler) readFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		h.logger.Debug("file response write failed", "error", err)
+	}
 }
 
 func (h *Handler) writeFile(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +239,9 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 				h.logger.Error("failed to marshal log line", "error", err)
 				continue
 			}
-			fmt.Fprintf(w, "data: %s\n\n", string(data))
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", string(data)); err != nil {
+				return
+			}
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
