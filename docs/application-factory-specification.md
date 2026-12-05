@@ -72,3 +72,21 @@ runtime admission are independently qualified.
 
 Migration 028 is a candidate-local additive migration. Reconcile numbering at
 the protected release boundary.
+
+## Advisory scheduler preview
+
+The scheduler package's `PreviewFactoryDraft` consumes a pinned specification,
+exact-byte-pinned repository verification configuration, explicit repository
+and base SHA, and operator-supplied per-task ownership, resource cost and
+criterion-to-gate bindings. It uses the existing dependency/ownership scheduler
+to calculate hypothetical waves and includes the configured path gates plus
+human approval and independent review. Work identifiers bind the normalized
+operator mapping as well as repository, base, specification and config pins.
+The output preserves criterion order, rejects unknown executable gate IDs,
+and never turns a draft into claimable work. The real `NextWork` scheduler
+rejects its draft items. Cost is a scheduler capacity unit, not a monetary
+budget. No gate is executed and no verification result is claimed.
+
+The caller must separately verify repository identity, actual base/config bytes,
+current open PR conflicts, complete ownership boundaries, tenant and approval
+revision. This preview is not an authorization or transactional promotion API.
