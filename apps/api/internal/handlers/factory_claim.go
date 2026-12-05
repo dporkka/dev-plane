@@ -82,7 +82,7 @@ func (h *Handler) factoryWorkTx(ctx context.Context, req factoryAdmissionRequest
 	return tx, items, nil
 }
 
-func loadFactoryClaimRows(ctx context.Context, tx *sql.Tx, prep string, expected []repoprotocol.WorkItem) ([]factoryClaimRow, error) {
+func (h *Handler) loadFactoryClaimRows(ctx context.Context, tx *sql.Tx, req factoryAdmissionRequest, prep string, expected []repoprotocol.WorkItem) ([]factoryClaimRow, error) {
 	rows, err := tx.QueryContext(ctx, "SELECT id,repository,state,claimed_by,CASE WHEN lease_until IS NULL THEN 0 ELSE 1 END,payload,claim_generation FROM work_items WHERE factory_preparation_id=$1 ORDER BY id", prep)
 	if err != nil {
 		return nil, err
@@ -108,11 +108,14 @@ func loadFactoryClaimRows(ctx context.Context, tx *sql.Tx, prep string, expected
 		if !ok || row.item.ID != id || row.item.Repository != repo || string(row.item.State) != state || row.item.ClaimedBy != holder.String || (row.item.LeaseUntil != nil) != (hasLease == 1) {
 			return nil, errFactoryAdmission
 		}
-		// Completion remains disabled until the authenticated verifier/landing
-		// boundary exists. Do not trust a bare 'landed' flag to unblock work.
+		// A landed flag is insufficient; authenticate the durable receipt after closing the rows.
 		switch row.item.State {
 		case repoprotocol.WorkReady:
 			if row.generation != 0 || holder.Valid || hasLease != 0 {
+				return nil, errFactoryAdmission
+			}
+		case repoprotocol.WorkLanded:
+			if row.generation <= 0 || holder.Valid || hasLease != 0 {
 				return nil, errFactoryAdmission
 			}
 		case repoprotocol.WorkClaimed:
@@ -149,6 +152,11 @@ func loadFactoryClaimRows(ctx context.Context, tx *sql.Tx, prep string, expected
 					return nil, errFactoryAdmission
 				}
 			}
+			if row.item.State == repoprotocol.WorkLanded {
+				if err = h.verifyStoredFactoryLanding(ctx, tx, req, prep, row); err != nil {
+					return nil, err
+				}
+			}
 			result = append(result, row)
 		}
 	}
@@ -164,7 +172,7 @@ func (h *Handler) promoteFactoryWork(ctx context.Context, req factoryAdmissionRe
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := loadFactoryClaimRows(ctx, tx, prep, items)
+	rows, err := h.loadFactoryClaimRows(ctx, tx, req, prep, items)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +215,7 @@ func (h *Handler) claimFactoryWork(ctx context.Context, req factoryAdmissionRequ
 		return empty, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := loadFactoryClaimRows(ctx, tx, prep, expected)
+	rows, err := h.loadFactoryClaimRows(ctx, tx, req, prep, expected)
 	if err != nil {
 		return empty, err
 	}
@@ -270,7 +278,7 @@ func (h *Handler) checkFactoryClaim(ctx context.Context, req factoryAdmissionReq
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := loadFactoryClaimRows(ctx, tx, prep, expected)
+	rows, err := h.loadFactoryClaimRows(ctx, tx, req, prep, expected)
 	if err != nil {
 		return err
 	}

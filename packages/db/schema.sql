@@ -760,3 +760,36 @@ CREATE TABLE IF NOT EXISTS factory_execution_preparations (
 ALTER TABLE work_items ADD COLUMN factory_preparation_id UUID REFERENCES factory_execution_preparations(id);
 ALTER TABLE work_items ADD COLUMN claim_generation BIGINT NOT NULL DEFAULT 0 CHECK (claim_generation >= 0);
 CREATE INDEX idx_work_items_factory_preparation ON work_items(factory_preparation_id);
+
+-- Local deterministic fixture only; no external grants
+CREATE TABLE IF NOT EXISTS factory_synthetic_effects (
+    effect_id TEXT PRIMARY KEY,
+    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+    preparation_id UUID NOT NULL REFERENCES factory_execution_preparations(id),
+    claim_generation BIGINT NOT NULL CHECK (claim_generation > 0),
+    intent_payload TEXT NOT NULL,
+    receipt_payload TEXT NOT NULL,
+    max_spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (max_spend_microusd = 0),
+    created_at TEXT NOT NULL
+);
+
+-- Signed factory landing evidence
+CREATE TABLE IF NOT EXISTS factory_work_landings (
+    work_item_id TEXT PRIMARY KEY REFERENCES work_items(id),
+    preparation_id UUID NOT NULL REFERENCES factory_execution_preparations(id),
+    claim_generation BIGINT NOT NULL CHECK (claim_generation > 0),
+    head_sha TEXT NOT NULL,
+    statement_payload TEXT NOT NULL,
+    receipt_payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS factory_checkpoint_evidence (
+    effect_id TEXT PRIMARY KEY,
+    preparation_id UUID NOT NULL REFERENCES factory_execution_preparations(id),
+    work_item_id TEXT NOT NULL REFERENCES work_items(id),
+    claim_generation BIGINT NOT NULL CHECK (claim_generation > 0),
+    receipt_payload TEXT NOT NULL,
+    signature_hex TEXT NOT NULL,
+    issuer_key_sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
