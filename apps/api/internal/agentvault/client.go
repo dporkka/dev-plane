@@ -3,6 +3,7 @@ package agentvault
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -30,6 +31,7 @@ type Client struct {
 	httpClient       *http.Client
 	allowedProjectID string
 	vaultProject     string
+	requireIntegrity bool
 }
 
 // NewClient creates an AgentVault client. Empty URLs or tokens disable logging.
@@ -94,6 +96,11 @@ func (c *Client) logEvent(ctx context.Context, event Event) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-AgentVault-Token", c.authToken)
+	expectedDigest := ""
+	if c.requireIntegrity {
+		req.Header.Set("X-AgentVault-Receipt", "sha256-v1")
+		expectedDigest = fmt.Sprintf("%x", sha256.Sum256(body))
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -105,7 +112,7 @@ func (c *Client) logEvent(ctx context.Context, event Event) error {
 		return fmt.Errorf("agentvault capture returned status %d", resp.StatusCode)
 	}
 	if c.allowedProjectID != "" {
-		return validateAcknowledgement(resp, event.ExternalID)
+		return validateAcknowledgement(resp, event.ExternalID, expectedDigest)
 	}
 	return nil
 }
