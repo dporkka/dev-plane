@@ -17,7 +17,6 @@ import (
 	"hash/crc32"
 	"io"
 	"math/big"
-	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -335,8 +334,7 @@ func validateOSVArchive(ctx context.Context, reader io.ReaderAt, size int64, max
 				return 0, 0, errors.New("invalid OSV database ecosystem")
 			}
 			if a.Package.PURL != nil {
-				decoded, e := url.PathUnescape(osvString(a.Package.PURL))
-				if e != nil || decoded != "pkg:npm/"+a.Package.Name {
+				if !(OSVSBOMPackage{Ecosystem: "npm", Name: a.Package.Name}).matchesPURLName(osvString(a.Package.PURL)) {
 					return 0, 0, errors.New("OSV advisory package URL identity mismatch")
 				}
 			}
@@ -536,8 +534,7 @@ func parseOSVInventoryReport(exit int, raw []byte, want map[OSVSBOMPackage]bool,
 		if p, ok := info["purl"]; ok {
 			value := osvString(p)
 			base, query, has := strings.Cut(value, "?")
-			decoded, e := url.PathUnescape(base)
-			if e != nil || decoded != id.purl() || (has && (sbom || query != "source=PUBLIC_REGISTRY")) {
+			if !id.matchesPURL(base) || (has && (sbom || query != "source=PUBLIC_REGISTRY")) {
 				return nil, errors.New("OSV package URL identity mismatch")
 			}
 		} else if sbom {
@@ -588,7 +585,7 @@ func parseOSVInventoryReport(exit int, raw []byte, want map[OSVSBOMPackage]bool,
 				return nil, errors.New("invalid or duplicate OSV finding")
 			}
 			seen[rule] = true
-			findings = append(findings, Finding{Rule: rule, File: filename, Severity: SeverityHigh, Confidence: ConfidenceHigh, PackageName: id.Name, PackageVersion: id.Version, PackageEcosystem: id.Ecosystem, Message: "OSV advisory matched " + id.Name + "@" + id.Version})
+			findings = append(findings, Finding{Rule: rule, File: filename, Severity: SeverityHigh, Confidence: ConfidenceHigh, PackageName: id.Name, PackageVersion: id.Version, PackageEcosystem: id.Ecosystem, SeverityBasis: "conservative-policy", Message: "OSV advisory matched " + id.Name + "@" + id.Version})
 		}
 		if g, ok := pkg["groups"]; ok {
 			groups, e := osvArray(g)
@@ -628,7 +625,7 @@ func parseOSVInventoryReport(exit int, raw []byte, want map[OSVSBOMPackage]bool,
 					if json.Unmarshal(raw, &severity) != nil || string(raw) == "null" {
 						return nil, errors.New("invalid OSV severity metadata")
 					}
-					if !validOSVSeverity(severity) && !(sbom && severity == "") {
+					if !validOSVSeverity(severity) && (!sbom || severity != "") {
 						return nil, errors.New("invalid OSV severity score")
 					}
 				}

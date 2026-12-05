@@ -67,7 +67,8 @@ type Finding struct {
 	PackageName      string `json:"package_name,omitempty"`
 	PackageVersion   string `json:"package_version,omitempty"`
 	PackageEcosystem string `json:"package_ecosystem,omitempty"`
-	Fix              string `json:"fix,omitempty"` // Suggested fix if available
+	SeverityBasis    string `json:"severity_basis,omitempty"` // distinguishes policy classification from advisory severity
+	Fix              string `json:"fix,omitempty"`            // Suggested fix if available
 }
 
 // ScanSummary provides aggregated statistics for a scan.
