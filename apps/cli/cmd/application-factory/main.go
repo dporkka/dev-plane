@@ -112,24 +112,36 @@ func decodeManifest(r io.Reader) (Manifest, error) {
 
 func capabilityDependencies() map[string][]string {
 	return map[string][]string{
-		"identity":      {"backend", "database"},
-		"organizations": {"identity"},
-		"authorization": {"organizations"},
-		"billing":       {"authorization"},
-		"audit":         {"authorization"},
-		"files":         {"authorization"},
-		"notifications": {"identity"},
-		"reporting":     {"authorization"},
-		"api-client":    {"backend"},
-		"data-grid":     {"authorization", "api-client"},
-		"geospatial":    {"authorization"},
-		"offline-sync":  {"authorization", "api-client", "audit"},
-		"media-capture": {"files", "api-client"},
-		"mobile-shell":  {"identity", "api-client"},
-		"desktop-shell": {"identity", "api-client"},
-		"workflow":      {"authorization", "audit"},
-		"import-export": {"files", "audit"},
-		"feedback":      {"files", "identity"},
+		"identity":                  {"backend", "database"},
+		"identity-oidc":             {"identity"},
+		"identity-embedded":         {"identity"},
+		"identity-dedicated":        {"identity-oidc"},
+		"identity-shared":           {"identity-oidc"},
+		"identity-passkeys":         {"identity"},
+		"identity-mfa":              {"identity"},
+		"identity-recovery":         {"identity"},
+		"identity-audit":            {"identity", "audit"},
+		"identity-service-accounts": {"identity", "authorization", "audit"},
+		"identity-api-keys":         {"identity-service-accounts"},
+		"identity-saml":             {"identity-oidc", "identity-audit"},
+		"identity-scim":             {"organizations", "identity-audit"},
+		"organizations":             {"identity"},
+		"authorization":             {"organizations"},
+		"billing":                   {"authorization"},
+		"audit":                     {"authorization"},
+		"files":                     {"authorization"},
+		"notifications":             {"identity"},
+		"reporting":                 {"authorization"},
+		"api-client":                {"backend"},
+		"data-grid":                 {"authorization", "api-client"},
+		"geospatial":                {"authorization"},
+		"offline-sync":              {"authorization", "api-client", "audit"},
+		"media-capture":             {"files", "api-client"},
+		"mobile-shell":              {"identity", "api-client"},
+		"desktop-shell":             {"identity", "api-client"},
+		"workflow":                  {"authorization", "audit"},
+		"import-export":             {"files", "audit"},
+		"feedback":                  {"files", "identity"},
 	}
 }
 
@@ -150,6 +162,15 @@ func plan(r io.Reader) (Plan, error) {
 			return Plan{}, fmt.Errorf("duplicate capability: %s", c)
 		}
 		requested[c] = true
+	}
+	modes := 0
+	for _, mode := range []string{"identity-embedded", "identity-dedicated", "identity-shared"} {
+		if requested[mode] {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return Plan{}, fmt.Errorf("identity deployment modes are mutually exclusive")
 	}
 	p := Plan{Version: 1, Name: m.Name, Mode: "plan-only"}
 	seen := map[string]bool{}
