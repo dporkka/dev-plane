@@ -4,10 +4,12 @@ package securityscan
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"io"
+	"sort"
 )
 
 // preflightZIPDirectory bounds central-directory bytes and the actual number
@@ -69,6 +71,8 @@ func preflightZIPDirectory(ctx context.Context, r io.ReaderAt, size int64, maxRe
 	var header [46]byte
 	remaining := length
 	var actual uint64
+	type extent struct{ start, end uint64 }
+	extents := make([]extent, 0, int(count))
 	for remaining > 0 {
 		if e := ctx.Err(); e != nil {
 			return e
@@ -86,11 +90,71 @@ func preflightZIPDirectory(ctx context.Context, r io.ReaderAt, size int64, maxRe
 		if name == 0 || skip > 8192 || skip > remaining-46 || le.Uint16(header[34:36]) != 0 {
 			return bad
 		}
-		if _, e := io.CopyN(io.Discard, stream, int64(skip)); e != nil {
+		// Per-member ZIP64 sizes/offsets are unnecessary within the bounded
+		// snapshot profile. Reject them and unknown flags rather than guessing.
+		flags := le.Uint16(header[8:10])
+		method := le.Uint16(header[10:12])
+		crc := le.Uint32(header[16:20])
+		compressed := uint64(le.Uint32(header[20:24]))
+		expanded := le.Uint32(header[24:28])
+		local := uint64(le.Uint32(header[42:46]))
+		if flags & ^uint16(0x0808) != 0 || (method != 0 && method != 8) || compressed == 0xffffffff || expanded == 0xffffffff || local == 0xffffffff || local > offset || offset-local < 30 || extra != 0 || comment != 0 {
 			return bad
 		}
+		metadata := make([]byte, int(skip))
+		if _, e := io.ReadFull(stream, metadata); e != nil {
+			return bad
+		}
+		var lh [30]byte
+		if _, e := r.ReadAt(lh[:], int64(local)); e != nil {
+			return bad
+		}
+		if le.Uint32(lh[:4]) != 0x04034b50 || le.Uint16(lh[6:8]) != flags || le.Uint16(lh[8:10]) != method || uint64(le.Uint16(lh[26:28])) != name || le.Uint16(lh[28:30]) != 0 {
+			return bad
+		}
+		if name > offset-local-30 {
+			return bad
+		}
+		localName := make([]byte, int(name))
+		if _, e := r.ReadAt(localName, int64(local+30)); e != nil || !bytes.Equal(localName, metadata[:name]) {
+			return bad
+		}
+		dataStart := local + 30 + name
+		if compressed > offset-dataStart {
+			return bad
+		}
+		dataEnd := dataStart + compressed
+		end := dataEnd
+		localCRC, localCompressed, localExpanded := le.Uint32(lh[14:18]), le.Uint32(lh[18:22]), le.Uint32(lh[22:26])
+		if flags&8 == 0 {
+			if localCRC != crc || uint64(localCompressed) != compressed || localExpanded != expanded {
+				return bad
+			}
+		} else {
+			if (localCRC != 0 && localCRC != crc) || (localCompressed != 0 && uint64(localCompressed) != compressed) || (localExpanded != 0 && localExpanded != expanded) || offset-dataEnd < 16 {
+				return bad
+			}
+			// The supported descriptor profile requires the explicit signature.
+			var dd [16]byte
+			if _, e := r.ReadAt(dd[:], int64(dataEnd)); e != nil || le.Uint32(dd[:4]) != 0x08074b50 || le.Uint32(dd[4:8]) != crc || uint64(le.Uint32(dd[8:12])) != compressed || le.Uint32(dd[12:16]) != expanded {
+				return bad
+			}
+			end += 16
+		}
+		extents = append(extents, extent{local, end})
 		remaining -= 46 + skip
 		actual++
+	}
+	sort.Slice(extents, func(i, j int) bool { return extents[i].start < extents[j].start })
+	var next uint64
+	for _, e := range extents {
+		if e.start != next || e.end <= e.start {
+			return bad
+		}
+		next = e.end
+	}
+	if next != offset {
+		return bad
 	}
 	if actual != count {
 		return bad

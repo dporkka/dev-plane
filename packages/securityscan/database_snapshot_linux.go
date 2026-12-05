@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-
 	"time"
 )
 
@@ -96,8 +95,8 @@ func snapshotFresh(m DatabaseSnapshotManifest, p DatabaseSnapshotPolicy, now tim
 }
 
 // PrepareDatabaseSnapshot verifies a pinned host-authority signature before
-// consuming bytes. It streams at most the signed size plus one byte to an
-// owner-private temporary file, validates every ZIP member with explicit
+// consuming bytes. It streams at most the signed size to an
+// owner-private temporary file and separately probes for EOF. It validates every ZIP member with explicit
 // bounds, and returns only a read-only anonymous descriptor. The caller must
 // reserve disk/memory externally and provide a deadline-aware source Reader;
 // cancellation cannot interrupt an arbitrary blocked Reader.Read call.
@@ -108,9 +107,14 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 	if source == nil || len(raw) == 0 || len(raw) > 8192 || len(signature) != ed25519.SignatureSize || len(p.PublicKey) != ed25519.PublicKeySize || p.MaxCompressedBytes <= 0 || p.MaxCompressedBytes > 512<<20 || p.MaxExpandedBytes <= 0 || p.MaxExpandedBytes > 2<<30 || p.MaxRecords <= 0 || p.MaxRecords > 500000 || p.MaxAge <= 0 || p.MaxAge > 7*24*time.Hour {
 		return nil, errors.New("invalid database snapshot policy")
 	}
+	// Freeze caller-owned authorization material before invoking any reader.
+	raw = bytes.Clone(raw)
+	signature = bytes.Clone(signature)
+	p.PublicKey = ed25519.PublicKey(bytes.Clone(p.PublicKey))
 	if !ed25519.Verify(p.PublicKey, append([]byte(databaseManifestDomain), raw...), signature) {
 		return nil, errors.New("database snapshot signature mismatch")
 	}
+	authorization := DatabaseAuthorizationSHA256(raw, p.PublicKey)
 	var m DatabaseSnapshotManifest
 	if e := json.Unmarshal(raw, &m); e != nil {
 		return nil, e
@@ -123,6 +127,8 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || m.Version != 1 || m.Source != p.Source || !validOSVIdentity(m.Generation) || !validSHA256(m.SHA256) || m.CompressedBytes <= 0 || m.CompressedBytes > p.MaxCompressedBytes || m.ExpandedBytes <= 0 || m.ExpandedBytes > p.MaxExpandedBytes || m.Records <= 0 || m.Records > p.MaxRecords || !snapshotFresh(m, p, time.Now()) {
 		return nil, errors.New("database manifest outside trusted policy")
 	}
+	ctx, cancel := context.WithDeadline(ctx, m.ExpiresAt)
+	defer cancel()
 	info, e := os.Lstat(dir)
 	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
 		return nil, errors.New("database staging requires private directory")
@@ -211,5 +217,5 @@ func PrepareDatabaseSnapshot(ctx context.Context, dir string, source io.Reader, 
 		return nil, errors.New("database snapshot expired during preparation")
 	}
 	success = true
-	return &PreparedDatabaseSnapshot{file: readOnly, manifest: m, authorizationSHA256: DatabaseAuthorizationSHA256(raw, p.PublicKey)}, nil
+	return &PreparedDatabaseSnapshot{file: readOnly, manifest: m, authorizationSHA256: authorization}, nil
 }

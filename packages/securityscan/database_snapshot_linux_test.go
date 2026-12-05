@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -112,6 +113,24 @@ func TestPrepareDatabaseSnapshot(t *testing.T) {
 				if e = s.verifyExecutionPin(pin, m.ExpiresAt); e == nil {
 					t.Fatal("expired snapshot admitted")
 				}
+				mutableRaw := bytes.Clone(raw)
+				mutableKey := ed25519.PublicKey(bytes.Clone(pub))
+				mutablePolicy := p
+				mutablePolicy.PublicKey = mutableKey
+				immutablePin := DatabaseExecutionPin{Generation: m.Generation, ManifestSHA256: DatabaseAuthorizationSHA256(raw, pub)}
+				source := &mutatingDatabaseReader{Reader: bytes.NewReader(input), mutate: func() { copy(mutableKey, otherPub); mutableRaw[0] ^= 1 }}
+				frozen, e := PrepareDatabaseSnapshot(ctx, dir, source, mutableRaw, sig, mutablePolicy)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer func() { _ = frozen.Close() }()
+				if e = frozen.verifyExecutionPin(immutablePin, time.Now()); e != nil {
+					t.Fatal("verified authorization changed during reader callback", e)
+				}
+				changed := DatabaseExecutionPin{Generation: m.Generation, ManifestSHA256: DatabaseAuthorizationSHA256(mutableRaw, mutableKey)}
+				if e = frozen.verifyExecutionPin(changed, time.Now()); e == nil {
+					t.Fatal("unverified replacement authorization accepted")
+				}
 				buf := make([]byte, len(input))
 				if _, e = s.ReadAt(buf, 0); e != nil || !bytes.Equal(buf, input) {
 					t.Fatal("snapshot bytes mismatch", e)
@@ -123,4 +142,17 @@ func TestPrepareDatabaseSnapshot(t *testing.T) {
 			}
 		})
 	}
+}
+
+type mutatingDatabaseReader struct {
+	io.Reader
+	mutate func()
+}
+
+func (r *mutatingDatabaseReader) Read(b []byte) (int, error) {
+	if r.mutate != nil {
+		r.mutate()
+		r.mutate = nil
+	}
+	return r.Reader.Read(b)
 }
