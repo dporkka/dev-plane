@@ -318,7 +318,7 @@ cd apps/api && go build -o ../../bin/api cmd/api/main.go
 cd packages/db && goose -dir migrations create add_users_table sql
 
 # Edit the generated .sql file, then:
-make migrate       # Apply migrations
+make migrate       # Apply migrations through the shared custody guard
 make db-status     # Check status
 ```
 
