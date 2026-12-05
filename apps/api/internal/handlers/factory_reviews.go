@@ -109,6 +109,11 @@ func (h *Handler) persistFactoryReview(ctx context.Context, user, org, project, 
 		return empty, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Serialize review and revocation against planning claims, completion,
+	// checkpoint/effect admission and retirement on the same repository row.
+	if err = lockFactoryRepository(ctx, tx, org, project, repo, user); err != nil {
+		return empty, false, err
+	}
 	var creator, storedPin, sourcePin, payload string
 	var count int
 	err = tx.QueryRowContext(ctx, `

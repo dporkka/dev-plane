@@ -133,7 +133,7 @@ func loadFactoryAdmission(ctx context.Context, tx *sql.Tx, req factoryAdmissionR
 	var raw string
 	err := tx.QueryRowContext(ctx, `
  SELECT id,draft_id,approval_id,actor_id,preview_sha256,preview_payload,max_spend_microusd,created_at
- FROM factory_execution_preparations WHERE draft_id=$1
+ FROM factory_execution_preparations p WHERE draft_id=$1 AND NOT EXISTS (SELECT 1 FROM factory_preparation_retirements r WHERE r.preparation_id=p.id)
  `, req.DraftID).Scan(&r.ID, &r.DraftID, &r.ApprovalID, &r.ActorID, &r.PreviewSHA256, &raw, &r.MaxSpendMicrousd, &r.CreatedAt)
 	if err != nil {
 		return r, err
@@ -154,6 +154,9 @@ func (h *Handler) prepareFactoryAdmission(ctx context.Context, req factoryAdmiss
 		return empty, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = lockFactoryRepository(ctx, tx, req.OrganizationID, req.ProjectID, req.RepositoryID, req.ActorID); err != nil {
+		return empty, false, err
+	}
 	payload, err := validateFactoryAdmission(ctx, tx, req)
 	if err != nil {
 		return empty, false, err
