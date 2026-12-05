@@ -79,6 +79,16 @@ func (h *TaskHandler) HandleTaskCreated(msg *nats.Msg) error {
 // 1. Create workspace for the task
 // 2. Start agent run in the workspace
 func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
+	return h.HandleTaskApprovedContext(context.Background(), msg)
+}
+
+// HandleTaskApprovedContext cancels provisioning on controlled shutdown.
+// Once a claim exists, transactional settlement and cleanup must finish.
+func (h *TaskHandler) HandleTaskApprovedContext(ctx context.Context, msg *nats.Msg) (retErr error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	var event events.TaskEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
 		return fmt.Errorf("unmarshal task event: %w", err)
@@ -86,7 +96,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 
 	h.logger.Info("handling task approved", "task_id", event.TaskID)
 
-	if resumed, err := h.publishExistingQueuedRun(context.Background(), event.TaskID); err != nil {
+	if resumed, err := h.publishExistingQueuedRun(ctx, event.TaskID); err != nil {
 		return err
 	} else if resumed {
 		return ackMessage(msg)
@@ -105,7 +115,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		CloneURL      string
 		DefaultBranch string
 	}
-	err = h.db.QueryRow(`
+	err = h.db.QueryRowContext(ctx, `
 		SELECT t.id, t.repository_id, t.target_branch, r.clone_url, r.default_branch
 		FROM tasks t
 		JOIN repositories r ON r.id = t.repository_id
@@ -119,6 +129,9 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	}
 
 	now := time.Now().UTC()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	claimed, err := h.claimApprovedTaskForInitialRun(context.Background(), task.ID, now)
 	if err != nil {
 		return err
@@ -132,6 +145,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		if releaseClaim {
 			if releaseErr := h.releaseInitialRunClaim(context.Background(), task.ID); releaseErr != nil {
 				h.logger.Error("failed to release initial run claim", "task_id", task.ID, "error", releaseErr)
+				retErr = errors.Join(retErr, releaseErr)
 			}
 		}
 	}()
@@ -139,7 +153,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	// Allocate stable identities before provisioning so retries can carry the same
 	// run/workspace identity into the runtime boundary.
 	runID, workspaceID := initialRunIdentity(task.ID)
-	workspace, err := h.provisionWorkspace(context.Background(), approvedTask{
+	workspace, err := h.provisionWorkspace(ctx, approvedTask{
 		ID:            task.ID,
 		RepositoryID:  task.RepositoryID,
 		TargetBranch:  task.TargetBranch,
@@ -152,7 +166,12 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		return fmt.Errorf("provision workspace runtime: %w", err)
 	}
 
-	baseSHA, err := h.workspaceBaseRevision(context.Background(), workspace)
+	if err := ctx.Err(); err != nil {
+		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		return err
+	}
+
+	baseSHA, err := h.workspaceBaseRevision(ctx, workspace)
 	if err != nil {
 		h.cleanupProvisionedWorkspace(context.Background(), workspace)
 		return fmt.Errorf("resolve workspace base revision: %w", err)
@@ -190,6 +209,11 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	if err != nil {
 		h.cleanupProvisionedWorkspace(context.Background(), workspace)
 		return fmt.Errorf("build run manifest: %w", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		return err
 	}
 
 	tx, err := h.db.BeginTx(context.Background(), nil)
@@ -432,7 +456,7 @@ func approvedTaskRunMetadata(data json.RawMessage) (string, error) {
 	return string(normalized), nil
 }
 
-func (h *TaskHandler) publishExistingQueuedRun(ctx context.Context, taskID string) (bool, error) {
+func (h *TaskHandler) publishExistingQueuedRun(ctx context.Context, taskID string) (resumed bool, retErr error) {
 	if h.db == nil || h.eventBus == nil {
 		return false, nil
 	}
@@ -445,7 +469,11 @@ func (h *TaskHandler) publishExistingQueuedRun(ctx context.Context, taskID strin
 	if err != nil {
 		return false, fmt.Errorf("load existing queued runs: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close queued run rows: %w", err))
+		}
+	}()
 
 	for rows.Next() {
 		var runID, metadata string

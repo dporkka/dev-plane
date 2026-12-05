@@ -9,6 +9,8 @@ require (
 	github.com/ai-dev-control-plane/verifier v0.0.0
 )
 
+require gopkg.in/yaml.v3 v3.0.1 // indirect
+
 replace (
 	github.com/ai-dev-control-plane/readiness => ../../packages/readiness
 	github.com/ai-dev-control-plane/repoprotocol => ../../packages/repoprotocol

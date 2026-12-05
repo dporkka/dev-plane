@@ -1,0 +1,126 @@
+//go:build linux
+
+package securityscan
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestPrepareDatabaseSnapshot(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	w, e := z.Create("TEST-1.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	body := []byte(`{"id":"TEST-1","affected":[{"package":{"ecosystem":"npm","name":"example"},"versions":["1.0.0"]}]}`)
+	if _, e = w.Write(body); e != nil {
+		t.Fatal(e)
+	}
+	if e = z.Close(); e != nil {
+		t.Fatal(e)
+	}
+	pub, priv, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := sha256.Sum256(b.Bytes())
+	now := time.Now().UTC().Truncate(time.Second)
+	m := DatabaseSnapshotManifest{Version: 1, Source: "https://example.invalid/npm/all.zip", Generation: "fixture-1", SHA256: hex.EncodeToString(h[:]), CompressedBytes: int64(b.Len()), ExpandedBytes: int64(len(body)), Records: 1, IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
+	p := DatabaseSnapshotPolicy{Source: m.Source, PublicKey: pub, MaxCompressedBytes: 1 << 20, MaxExpandedBytes: 1 << 20, MaxRecords: 10, MaxAge: 2 * time.Hour}
+	for _, tc := range []string{"valid", "wrong signature", "wrong digest", "wrong count", "stale", "wrong source", "oversized", "short", "trailing", "canceled"} {
+		t.Run(tc, func(t *testing.T) {
+			m := m
+			p := p
+			input := append([]byte(nil), b.Bytes()...)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch tc {
+			case "wrong digest":
+				m.SHA256 = hex.EncodeToString(make([]byte, 32))
+			case "wrong count":
+				m.Records = 2
+			case "stale":
+				m.IssuedAt = now.Add(-3 * time.Hour)
+				m.ExpiresAt = now.Add(-time.Hour)
+			case "wrong source":
+				m.Source = "https://other.invalid/all.zip"
+			case "oversized":
+				p.MaxCompressedBytes = 1
+			case "short":
+				input = input[:len(input)-1]
+			case "trailing":
+				input = append(input, 1)
+			case "canceled":
+				cancel()
+			}
+			raw, e := json.Marshal(m)
+			if e != nil {
+				t.Fatal(e)
+			}
+			sig := ed25519.Sign(priv, append([]byte(databaseManifestDomain), raw...))
+			if tc == "wrong signature" {
+				sig[0] ^= 1
+			}
+			dir := t.TempDir()
+			if e = os.Chmod(dir, 0700); e != nil {
+				t.Fatal(e)
+			}
+			s, e := PrepareDatabaseSnapshot(ctx, dir, bytes.NewReader(input), raw, sig, p)
+			if tc != "valid" {
+				if e == nil {
+					_ = s.Close()
+					t.Fatal("untrusted snapshot admitted")
+				}
+			} else {
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer func() { _ = s.Close() }()
+				pin := DatabaseExecutionPin{Generation: m.Generation, ManifestSHA256: s.authorizationSHA256}
+				if e = s.verifyExecutionPin(pin, time.Now()); e != nil {
+					t.Fatal(e)
+				}
+				if e = s.verifyExecutionPin(DatabaseExecutionPin{Generation: "older", ManifestSHA256: pin.ManifestSHA256}, time.Now()); e == nil {
+					t.Fatal("wrong generation admitted")
+				}
+				otherPub, otherPriv, e := ed25519.GenerateKey(rand.Reader)
+				if e != nil {
+					t.Fatal(e)
+				}
+				otherPolicy := p
+				otherPolicy.PublicKey = otherPub
+				otherSig := ed25519.Sign(otherPriv, append([]byte(databaseManifestDomain), raw...))
+				other, e := PrepareDatabaseSnapshot(ctx, dir, bytes.NewReader(input), raw, otherSig, otherPolicy)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer func() { _ = other.Close() }()
+				if e = other.verifyExecutionPin(pin, time.Now()); e == nil {
+					t.Fatal("independently signed replacement authority admitted")
+				}
+				if e = s.verifyExecutionPin(pin, m.ExpiresAt); e == nil {
+					t.Fatal("expired snapshot admitted")
+				}
+				buf := make([]byte, len(input))
+				if _, e = s.ReadAt(buf, 0); e != nil || !bytes.Equal(buf, input) {
+					t.Fatal("snapshot bytes mismatch", e)
+				}
+			}
+			files, e := os.ReadDir(dir)
+			if e != nil || len(files) != 0 {
+				t.Fatal("staging file leaked", e)
+			}
+		})
+	}
+}
