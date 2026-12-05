@@ -162,6 +162,8 @@ func (s *Server) routes() {
 			r.Post("/projects/{projectID}/tasks", h.CreateTask)
 			r.Post("/projects/{projectID}/brief-handoffs", h.CreateBriefHandoff)
 			r.Post("/projects/{projectID}/repositories/{repositoryID}/specification-drafts", h.CreateFactoryDraft)
+			r.Post("/projects/{projectID}/repositories/{repositoryID}/specification-drafts/{draftID}/approve", h.ApproveFactoryDraft)
+			r.Post("/projects/{projectID}/repositories/{repositoryID}/specification-drafts/{draftID}/revoke", h.RevokeFactoryDraft)
 			r.Get("/tasks/{id}", h.GetTask)
 			r.Patch("/tasks/{id}", h.UpdateTask)
 			r.Post("/tasks/{id}/approve-spec", h.ApproveSpec)

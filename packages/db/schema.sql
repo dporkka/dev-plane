@@ -691,3 +691,17 @@ CREATE TABLE IF NOT EXISTS factory_specification_tasks (
     PRIMARY KEY (draft_id, task_id),
     UNIQUE (draft_id, ordinal)
 );
+
+-- Append-only specification review receipts (no execution authority)
+CREATE TABLE IF NOT EXISTS factory_specification_reviews (
+    id UUID PRIMARY KEY,
+    draft_id UUID NOT NULL REFERENCES factory_specification_drafts(id),
+    actor_id UUID NOT NULL REFERENCES users(id),
+    specification_sha256 TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('approve','revoke')),
+    approval_id UUID REFERENCES factory_specification_reviews(id),
+    max_spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (max_spend_microusd = 0),
+    created_at TEXT NOT NULL,
+    UNIQUE (draft_id, decision),
+    CHECK ((decision = 'approve' AND approval_id IS NULL) OR (decision = 'revoke' AND approval_id IS NOT NULL))
+);

@@ -47,3 +47,28 @@ A transient serialization error is safe to retry with the same bytes.
 
 Migration 027 is provisional for this candidate lineage; reconcile other open
 migration branches before protected release.
+
+## Review approval and terminal revocation
+
+An active owner/admin of the owning organization may POST an empty body to
+`.../specification-drafts/{draftID}/approve` with the exact
+`X-Specification-SHA256` header. The draft creator cannot approve their own
+draft. The server revalidates the exact source payload and separately persisted
+ordered DAG before recording a review receipt. Claims of an admin role alone
+are insufficient. A subsequent POST to `.../{draftID}/revoke` records a
+separate linked event and permanently invalidates the approval for that
+revision. Repeating the same decision by the original actor is idempotent,
+except that a revoked approval cannot be replayed as active approval.
+
+Review receipts are append-only through these API endpoints, not cryptographic
+signatures or a defense against a privileged database administrator.
+The database enforces a zero maximum spend in integer USD microunits. Review
+approval does not authorize any paid or free model invocation, scheduler
+dispatch, task promotion or deployment. Existing task budgets are not a safe
+substitute for pre-call reservation: zero call limits may mean unlimited and
+missing budgets can allow execution. No path to executable tasks is added
+until dependency gating, fail-closed budget reservation, revocation checks and
+runtime admission are independently qualified.
+
+Migration 028 is a candidate-local additive migration. Reconcile numbering at
+the protected release boundary.
