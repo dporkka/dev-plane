@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -108,6 +110,13 @@ func subscribeTaskEventsWithPolicy(bus taskSubscriber, logger *slog.Logger, poli
 			return
 		}
 		if err := handle(msg); err != nil {
+			// Controlled shutdown is not a poison disposition. Leave the
+			// message unacknowledged for the freshly verified worker.
+			if msg.Subject == events.TaskApproved && errors.Is(err, context.Canceled) {
+				logger.Info("task event interrupted; retaining source", "subject", msg.Subject)
+				return
+			}
+
 			logger.Error("failed to handle task event", "subject", msg.Subject, "delivery", delivery, "error", err)
 			if delivery >= policy.attempts {
 				quarantine("retry_exhausted")
