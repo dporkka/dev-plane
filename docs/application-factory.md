@@ -265,8 +265,19 @@ The exact policy digest is signed; receipt binds authority and grant digests
 and expiration. The signed expiry caps the acquisition context and is
 checked before publication. This is an operator-controlled local boundary;
 agents with root, signing-key or unrestricted repository/filesystem access
-are outside this protection. Grants may be replayed during validity;
-central revocation and single-use grants are not implemented.
+are outside this protection. A second mandatory root-controlled file,
+ /etc/dev-plane/source-revocations.json, contains canonical JSON with version
+ (1), authority_sha256 and revoked_grants (a sorted, unique array of up to
+ 1024 canonical grant IDs, including an explicit empty array when none are
+ revoked). Grant ID is SHA-256 of the compact canonical signed envelope;
+ whitespace changes do not alter revocation identity. Raw grant digest remains
+ in the receipt. Key rotation or revocation is checked before/after requests
+ and before publication. Missing or invalid state denies acquisition.
+ Use atomic operator-controlled file replacement. Revocation is observed at
+ checkpoints; it cannot retract bytes already disclosed or interrupt a
+ non-cooperative in-flight request. Grants may still be replayed within
+ validity before revocation; trusted redemption/central revocation is not
+ implemented. No trust or revocation files are provisioned by the factory.
 It is a **local source-read authorization**, not a Syntyr Pro entitlement,
 a central revocation service, or a production admission token. Keep the policy
 outside public repositories. Use canonical JSON in this field order:

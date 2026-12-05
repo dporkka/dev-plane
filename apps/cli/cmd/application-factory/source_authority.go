@@ -26,6 +26,7 @@ type signedSourceGrant struct {
 	Signature string      `json:"signature"`
 }
 type sourceAuthorization struct {
+	GrantID         string    `json:"grant_id"`
 	GrantSHA256     string    `json:"grant_sha256"`
 	AuthoritySHA256 string    `json:"authority_sha256"`
 	ExpiresAt       time.Time `json:"expires_at"`
@@ -57,7 +58,7 @@ func verifySourceGrant(raw []byte, key ed25519.PublicKey, pin string, now time.T
 	if err != nil || !ed25519.Verify(key, append([]byte(sourceGrantDomain), message...), sig) {
 		return result, fmt.Errorf("source grant signature verification failed")
 	}
-	return sourceAuthorization{GrantSHA256: digest(raw), AuthoritySHA256: digest(key), ExpiresAt: g.ExpiresAt}, nil
+	return sourceAuthorization{GrantID: digest(canonical), GrantSHA256: digest(raw), AuthoritySHA256: digest(key), ExpiresAt: g.ExpiresAt}, nil
 }
 func sourceGrantFile(filename string, key ed25519.PublicKey, pin string) (sourceAuthorization, error) {
 	var zero sourceAuthorization
