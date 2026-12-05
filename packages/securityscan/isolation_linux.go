@@ -251,8 +251,8 @@ func validSHA256(s string) bool {
 func NewHostScannerCatalog(entries []HostScannerEntry) (*HostScannerCatalog, error) {
 	c := &HostScannerCatalog{entries: make(map[string]HostScannerEntry, len(entries))}
 	for _, e := range entries {
-		if !utf8.ValidString(e.Name) || !utf8.ValidString(e.ExecutablePath) {
-			return nil, errors.New("scanner command identity must be UTF-8")
+		if !utf8.ValidString(e.Name) || !utf8.ValidString(e.ExecutablePath) || strings.ContainsRune(e.ExecutablePath, 0) {
+			return nil, errors.New("scanner command identity must be valid UTF-8 without NUL")
 		}
 		for _, arg := range e.Args {
 			if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {

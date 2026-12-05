@@ -206,7 +206,7 @@ func TestStaticScannerRejectsSectionlessDynamicSegment(t *testing.T) {
 func TestHostCatalogRejectsNoncanonicalCommandStrings(t *testing.T) {
 	d := strings.Repeat("a", 64)
 	entry := HostScannerEntry{Name: "scanner", License: "MIT", ExecutablePath: "/opt/scanner", ExecutableSHA256: d, ProvenanceSHA256: d, Timeout: time.Minute}
-	for _, change := range []func(*HostScannerEntry){func(e *HostScannerEntry) { e.Args = []string{"bad\xff"} }, func(e *HostScannerEntry) { e.ExecutablePath = "/opt/bad\xff" }, func(e *HostScannerEntry) { e.Name = "bad\xff" }, func(e *HostScannerEntry) { e.Args = []string{"bad\x00"} }} {
+	for _, change := range []func(*HostScannerEntry){func(e *HostScannerEntry) { e.Args = []string{"bad\xff"} }, func(e *HostScannerEntry) { e.ExecutablePath = "/opt/bad\xff" }, func(e *HostScannerEntry) { e.Name = "bad\xff" }, func(e *HostScannerEntry) { e.Args = []string{"bad\x00"} }, func(e *HostScannerEntry) { e.ExecutablePath = "/opt/scanner\x00" }} {
 		e := entry
 		change(&e)
 		if _, err := NewHostScannerCatalog([]HostScannerEntry{e}); err == nil {
