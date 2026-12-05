@@ -46,6 +46,9 @@ func (f *fakeVerifyRuntime) ExecuteCommand(_ context.Context, _ string, cmd runt
 	if len(cmd.Args) == 3 && cmd.Args[0] == "git" && cmd.Args[1] == "rev-parse" && cmd.Args[2] == "HEAD" {
 		return &runtimes.CommandResult{Stdout: f.candidate + "\n", ExitCode: 0}, nil
 	}
+	if strings.Join(cmd.Args, " ") == "git status --porcelain=v1 --untracked-files=all" {
+		return &runtimes.CommandResult{ExitCode: 0}, nil
+	}
 	if cmd.Command == "make quality" {
 		return &runtimes.CommandResult{Stdout: "quality ok\n", ExitCode: 0}, nil
 	}
@@ -103,6 +106,16 @@ review:
 	}
 	if len(runtime.destroyed) != 1 || runtime.destroyed[0] != "verify-session" {
 		t.Fatalf("destroyed workspaces = %#v", runtime.destroyed)
+	}
+
+	statusChecks := 0
+	for _, cmd := range runtime.commands {
+		if strings.Join(cmd.Args, " ") == "git status --porcelain=v1 --untracked-files=all" {
+			statusChecks++
+		}
+	}
+	if statusChecks != 2 {
+		t.Fatalf("clean-worktree checks = %d, want 2", statusChecks)
 	}
 
 	var result verifyOutput
