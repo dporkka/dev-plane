@@ -58,3 +58,26 @@ From apps/cli:
 The identity modes are mutually exclusive. Changing mode appears as a removed
 and added capability in lifecycle advice and requires requalification. Lifecycle
 advice does not authorize migration or credential transfer.
+
+## Executable reference contract
+
+The internal CLI reference policy and dependency-free JavaScript counterpart
+consume the same synthetic conformance vectors under
+`apps/cli/internal/identitycontract`. Run from apps/cli:
+
+    go test ./internal/identitycontract
+    node --test internal/identitycontract/contract.test.mjs
+
+Both require exact issuer, audience and opaque subject binding across verified
+identity and active session, an unexpired session, and a matching active
+application-owned tenant membership. They return only a scoped human principal
+or denial. Service identities are intentionally rejected pending a separate
+workload-identity contract. No role or operation permission is granted.
+
+Inputs are trusted server-side evidence assembled after actual authentication,
+live revocation checks and authoritative membership lookup. Never accept input
+from a request body, unverified token, or stale cache. The reference policy
+does not verify JWT signatures, implement an OAuth provider, look up database
+records, issue sessions, enforce RLS or replace domain authorization. These
+tests establish binding semantics only; an actual provider and consumer must
+still prove the complete lifecycle and revocation in an isolated environment.
