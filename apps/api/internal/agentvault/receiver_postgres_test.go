@@ -34,7 +34,7 @@ func TestRealReceiverPostgresReplay(t *testing.T) {
 	if err = db.QueryRow("SELECT current_database()").Scan(&name); err != nil || name != "agentvault_fixture" {
 		t.Fatalf("not fixture DB: %v", err)
 	}
-	migration, err := os.ReadFile("../../../../packages/db/migrations/027_agentvault_outbox.sql")
+	migration, err := os.ReadFile("../../../../packages/db/migrations/030_agentvault_outbox.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,7 @@ func outboxDB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	migration, err := os.ReadFile("../../../../packages/db/migrations/027_agentvault_outbox.sql")
+	migration, err := os.ReadFile("../../../../packages/db/migrations/030_agentvault_outbox.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

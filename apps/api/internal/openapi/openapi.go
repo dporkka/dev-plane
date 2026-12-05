@@ -186,6 +186,38 @@ func BuildSpec() *Spec {
 func buildComponents() Components {
 	return Components{
 		Schemas: map[string]*Schema{
+			"FactoryReviewReceipt": {
+				Type:     "object",
+				Required: []string{"id", "draft_id", "actor_id", "specification_sha256", "decision", "created_at", "max_spend_microusd", "spending_authorized", "production_authorized", "execution_authorized"},
+				Properties: map[string]*Schema{
+					"id":                    {Type: "string", Format: "uuid"},
+					"draft_id":              {Type: "string", Format: "uuid"},
+					"actor_id":              {Type: "string", Format: "uuid"},
+					"specification_sha256":  {Type: "string"},
+					"decision":              {Type: "string", Enum: []interface{}{"approve", "revoke"}},
+					"approval_id":           {Type: "string", Format: "uuid"},
+					"created_at":            {Type: "string", Format: "date-time"},
+					"max_spend_microusd":    {Type: "integer", Enum: []interface{}{0}},
+					"spending_authorized":   {Type: "boolean", Enum: []interface{}{false}},
+					"production_authorized": {Type: "boolean", Enum: []interface{}{false}},
+					"execution_authorized":  {Type: "boolean", Enum: []interface{}{false}},
+				},
+			},
+			"FactoryDraftReceipt": {
+				Type:     "object",
+				Required: []string{"id", "specification_sha256", "source_sha256", "task_count", "status", "spending_authorized", "production_authorized", "execution_authorized", "review_required"},
+				Properties: map[string]*Schema{
+					"id":                    {Type: "string", Format: "uuid"},
+					"specification_sha256":  {Type: "string"},
+					"source_sha256":         {Type: "string"},
+					"task_count":            {Type: "integer"},
+					"status":                {Type: "string", Enum: []interface{}{"review-required"}},
+					"spending_authorized":   {Type: "boolean", Enum: []interface{}{false}},
+					"production_authorized": {Type: "boolean", Enum: []interface{}{false}},
+					"execution_authorized":  {Type: "boolean", Enum: []interface{}{false}},
+					"review_required":       {Type: "boolean", Enum: []interface{}{true}},
+				},
+			},
 			"Organization": {
 				Type:     "object",
 				Required: []string{"id", "name", "slug", "plan", "created_at", "updated_at"},
@@ -1279,6 +1311,58 @@ func buildPaths() map[string]PathItem {
 				"400": {Description: "Invalid request"},
 			},
 		},
+	}
+	paths["/api/v1/projects/{projectID}/repositories/{repositoryID}/specification-drafts"] = PathItem{
+		Post: &Operation{
+			Tags:        []string{"Tasks"},
+			Summary:     "Import a review-only factory specification draft",
+			Description: "Submit exact factory.spec.v1 JSON bytes (maximum 128 KiB). The digest is a content pin, not authorization. Active tenant membership is checked transactionally. No runnable tasks or spending authority are created.",
+			OperationID: "createFactoryDraft",
+			Security:    []SecurityRequirement{{"bearerAuth": {}}},
+			Parameters: []Parameter{
+				{Name: "projectID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+				{Name: "repositoryID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+				{Name: "X-Specification-SHA256", In: "header", Required: true, Description: "Lowercase SHA-256 of the exact request body bytes.", Schema: &Schema{Type: "string"}},
+			},
+			RequestBody: &RequestBody{Required: true, Description: "A factory.spec.v1 review draft; see docs/application-factory-specification.md.", Content: map[string]MediaType{"application/json": {Schema: &Schema{Type: "object"}}}},
+			Responses: map[string]Response{
+				"201": {Description: "New immutable draft", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/FactoryDraftReceipt"}}}},
+				"200": {Description: "Idempotent replay", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/FactoryDraftReceipt"}}}},
+				"400": {Description: "Invalid draft or digest"},
+				"401": {Description: "Authentication required"},
+				"404": {Description: "Scope not found or access denied"},
+				"500": {Description: "Admission failed; safe to retry"},
+			},
+		},
+	}
+	for _, review := range []struct{ suffix, operation, summary string }{
+		{"approve", "approveFactoryDraft", "Record an independent review approval"},
+		{"revoke", "revokeFactoryDraft", "Permanently revoke review approval"},
+	} {
+		paths["/api/v1/projects/{projectID}/repositories/{repositoryID}/specification-drafts/{draftID}/"+review.suffix] = PathItem{
+			Post: &Operation{
+				Tags:        []string{"Tasks", "Approvals"},
+				Summary:     review.summary,
+				Description: "Requires active tenant owner/admin membership and the exact specification digest. Empty request body. Approval cannot be granted by the draft creator; revocation is terminal for this revision. No execution or spending authority is granted.",
+				OperationID: review.operation,
+				Security:    []SecurityRequirement{{"bearerAuth": {}}},
+				Parameters: []Parameter{
+					{Name: "projectID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+					{Name: "repositoryID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+					{Name: "draftID", In: "path", Required: true, Schema: &Schema{Type: "string", Format: "uuid"}},
+					{Name: "X-Specification-SHA256", In: "header", Required: true, Schema: &Schema{Type: "string"}},
+				},
+				Responses: map[string]Response{
+					"201": {Description: "New review receipt", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/FactoryReviewReceipt"}}}},
+					"200": {Description: "Idempotent replay by original actor", Content: map[string]MediaType{"application/json": {Schema: &Schema{Ref: "#/components/schemas/FactoryReviewReceipt"}}}},
+					"400": {Description: "Invalid pin or nonempty body"},
+					"401": {Description: "Authentication required"},
+					"404": {Description: "Scope or reviewer authorization not found"},
+					"409": {Description: "Review state, independence or integrity conflict"},
+					"500": {Description: "Transaction failed; safe to retry"},
+				},
+			},
+		}
 	}
 	paths["/api/v1/projects/{projectID}/voice-tasks"] = PathItem{
 		Post: &Operation{

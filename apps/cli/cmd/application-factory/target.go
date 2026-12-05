@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/ai-dev-control-plane/repoprotocol/factoryspec"
 )
 
 type TargetPlan struct {
@@ -19,50 +21,6 @@ type TargetPlan struct {
 
 // Reject duplicate keys (including in ignored private metadata) before using
 // any selected fields. Bounded depth protects this offline planning parser.
-func checkMatrixJSON(d *json.Decoder, depth int) error {
-	if depth > 32 {
-		return fmt.Errorf("matrix nesting exceeds limit")
-	}
-	t, e := d.Token()
-	if e != nil {
-		return e
-	}
-	switch t {
-	case json.Delim('{'):
-		seen := map[string]bool{}
-		for d.More() {
-			key, e := d.Token()
-			if e != nil {
-				return e
-			}
-			k, ok := key.(string)
-			if !ok || seen[k] {
-				return fmt.Errorf("duplicate or invalid matrix key")
-			}
-			seen[k] = true
-			if e = checkMatrixJSON(d, depth+1); e != nil {
-				return e
-			}
-		}
-		t, e = d.Token()
-		if e != nil || t != json.Delim('}') {
-			return fmt.Errorf("invalid matrix object")
-		}
-	case json.Delim('['):
-		for d.More() {
-			if e = checkMatrixJSON(d, depth+1); e != nil {
-				return e
-			}
-		}
-		t, e = d.Token()
-		if e != nil || t != json.Delim(']') {
-			return fmt.Errorf("invalid matrix array")
-		}
-	case json.Delim('}'), json.Delim(']'):
-		return fmt.Errorf("unexpected delimiter")
-	}
-	return nil
-}
 func matrixString(m map[string]json.RawMessage, k string) string {
 	var s string
 	if json.Unmarshal(m[k], &s) != nil {
@@ -84,7 +42,7 @@ func planTarget(manifest, matrix io.Reader, pin, target string) (TargetPlan, err
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if e = checkMatrixJSON(d, 0); e != nil {
+	if e = factoryspec.CheckJSON(d, 0); e != nil {
 		return result, e
 	}
 	if _, e = d.Token(); e != io.EOF {

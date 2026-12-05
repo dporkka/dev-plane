@@ -669,6 +669,66 @@ CREATE INDEX IF NOT EXISTS idx_agent_items_turn_id ON agent_items(turn_id);
 CREATE INDEX IF NOT EXISTS idx_agent_items_type ON agent_items(item_type);
 CREATE INDEX IF NOT EXISTS idx_agent_items_status ON agent_items(status);
 
+-- Review-only factory specification drafts
+CREATE TABLE IF NOT EXISTS factory_specification_drafts (
+    id UUID PRIMARY KEY,
+    organization_id UUID NOT NULL REFERENCES organizations(id),
+    project_id UUID NOT NULL REFERENCES projects(id),
+    repository_id UUID NOT NULL REFERENCES repositories(id),
+    created_by UUID NOT NULL REFERENCES users(id),
+    specification_sha256 TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    task_count INTEGER NOT NULL CHECK (task_count BETWEEN 1 AND 256),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, project_id, repository_id, specification_sha256)
+);
+CREATE TABLE IF NOT EXISTS factory_specification_tasks (
+    draft_id UUID NOT NULL REFERENCES factory_specification_drafts(id),
+    task_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    payload TEXT NOT NULL,
+    PRIMARY KEY (draft_id, task_id),
+    UNIQUE (draft_id, ordinal)
+);
+
+-- Append-only specification review receipts (no execution authority)
+CREATE TABLE IF NOT EXISTS factory_specification_reviews (
+    id UUID PRIMARY KEY,
+    draft_id UUID NOT NULL REFERENCES factory_specification_drafts(id),
+    actor_id UUID NOT NULL REFERENCES users(id),
+    specification_sha256 TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('approve','revoke')),
+    approval_id UUID REFERENCES factory_specification_reviews(id),
+    max_spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (max_spend_microusd = 0),
+    created_at TEXT NOT NULL,
+    UNIQUE (draft_id, decision),
+    CHECK ((decision = 'approve' AND approval_id IS NULL) OR (decision = 'revoke' AND approval_id IS NOT NULL))
+);
+
+-- Conservative per-attempt reservation ledger
+CREATE TABLE IF NOT EXISTS model_attempt_authorities (
+    run_id UUID PRIMARY KEY REFERENCES agent_runs(id),
+    organization_id UUID NOT NULL REFERENCES organizations(id),
+    policy_sha256 TEXT NOT NULL,
+    max_spend_microusd BIGINT NOT NULL CHECK (max_spend_microusd BETWEEN 0 AND 1000000000000),
+    max_attempts INTEGER NOT NULL CHECK (max_attempts BETWEEN 0 AND 1000000),
+    reserved_microusd BIGINT NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0 AND reserved_microusd <= max_spend_microusd),
+    attempts_reserved INTEGER NOT NULL DEFAULT 0 CHECK (attempts_reserved >= 0 AND attempts_reserved <= max_attempts),
+    revoked_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS model_provider_attempts (
+    id UUID PRIMARY KEY,
+    run_id UUID NOT NULL REFERENCES model_attempt_authorities(run_id),
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    reserved_microusd BIGINT NOT NULL CHECK (reserved_microusd > 0),
+    outcome TEXT NOT NULL DEFAULT 'reserved' CHECK (outcome IN ('reserved','succeeded','unknown')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    recorded_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_model_provider_attempts_run ON model_provider_attempts(run_id);
+
 CREATE TABLE IF NOT EXISTS agentvault_outbox (
     task_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
@@ -684,3 +744,19 @@ CREATE TABLE IF NOT EXISTS agentvault_outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_agentvault_outbox_due ON agentvault_outbox (destination_id, project_id, state, next_attempt, lease_until);
 
+-- Non-executable factory preparation receipts
+CREATE TABLE IF NOT EXISTS factory_execution_preparations (
+    id UUID PRIMARY KEY,
+    draft_id UUID NOT NULL UNIQUE REFERENCES factory_specification_drafts(id),
+    approval_id UUID NOT NULL REFERENCES factory_specification_reviews(id),
+    actor_id UUID NOT NULL REFERENCES users(id),
+    preview_sha256 TEXT NOT NULL,
+    preview_payload TEXT NOT NULL,
+    max_spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (max_spend_microusd = 0),
+    created_at TEXT NOT NULL
+);
+
+-- Factory planning lease fence (no external effect grant)
+ALTER TABLE work_items ADD COLUMN factory_preparation_id UUID REFERENCES factory_execution_preparations(id);
+ALTER TABLE work_items ADD COLUMN claim_generation BIGINT NOT NULL DEFAULT 0 CHECK (claim_generation >= 0);
+CREATE INDEX idx_work_items_factory_preparation ON work_items(factory_preparation_id);
