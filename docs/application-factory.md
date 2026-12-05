@@ -395,3 +395,5 @@ redemption and acquisition, and prevent fallback to unbrokered acquisition.
 No trust provisioning or new operational source authority is enabled here.
 
 See [advisory intelligence capability planning](application-factory-intelligence.md).
+
+See [advisory application foundation capabilities](application-factory-foundation.md) for resource, import, reliability and application maintenance planning.
