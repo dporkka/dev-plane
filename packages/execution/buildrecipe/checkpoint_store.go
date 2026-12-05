@@ -32,6 +32,7 @@ func StoreCheckpoint(root *os.Root, c Checkpoint) error {
 	if err != nil {
 		return err
 	}
+	// Cleanup is best effort; the final name is published by an immutable hard link.
 	defer func() { _ = root.Remove(tmp) }()
 	_, err = f.Write(raw)
 	if err == nil {

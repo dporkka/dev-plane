@@ -37,17 +37,22 @@ func New(databaseURL string) (*DB, error) {
 
 // RunMigrations runs all pending Goose migrations in the given directory.
 func (db *DB) RunMigrations(migrationsDir string) error {
+	if err := CheckFactoryMigrationCustody(context.Background(), db.DB, db.Driver, migrationsDir); err != nil {
+		return err
+	}
+
 	if err := goose.SetDialect(gooseDialect(db.Driver)); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)
-	}
-	if err := db.checkFactoryMigration027(migrationsDir); err != nil {
-		return err
 	}
 	return goose.Up(db.DB, migrationsDir)
 }
 
 // RunMigrationsDown rolls back all migrations (use with caution — mainly for testing).
 func (db *DB) RunMigrationsDown(migrationsDir string) error {
+	if err := CheckFactoryMigrationCustody(context.Background(), db.DB, db.Driver, migrationsDir); err != nil {
+		return err
+	}
+
 	if err := goose.SetDialect(gooseDialect(db.Driver)); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)
 	}
