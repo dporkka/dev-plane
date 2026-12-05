@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 )
@@ -67,12 +68,35 @@ func decodePrivateReference(r io.Reader, pin string) (privateReferencePolicy, er
 // redistribution rights, runtime qualification, or authorization to generate.
 func verifyPrivateReference(ctx context.Context, r io.Reader, pin string, api sourceAPI) (privateReferenceReceipt, error) {
 	var result privateReferenceReceipt
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	// CLI stdin is an OS file. Bound stream reads without creating a
+	// goroutine that could remain blocked after the command returns.
+	// Regular files are permitted; their filesystem I/O is not pollable.
+	// In-process callers must supply finite, nonblocking readers.
+	if f, ok := r.(*os.File); ok {
+		info, err := f.Stat()
+		if err != nil {
+			return result, err
+		}
+		if !info.Mode().IsRegular() {
+			deadline, _ := ctx.Deadline()
+			if err := f.SetReadDeadline(deadline); err != nil {
+				return result, fmt.Errorf("private reference input cannot be deadline-bounded: %w", err)
+			}
+			defer f.SetReadDeadline(time.Time{})
+		}
+	}
 	p, err := decodePrivateReference(r, pin)
 	if err != nil {
 		return result, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	var user struct {
 		Login string
 		ID    int64
