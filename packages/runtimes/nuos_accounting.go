@@ -64,13 +64,13 @@ func ParseNuOSCgroupObservation(cpu, current, peak, pids string) (NuOSCgroupObse
 	if e != nil {
 		return NuOSCgroupObservation{}, e
 	}
-	max, e := nuosCounter(peak)
-	if e != nil || cur > max {
+	peakBytes, e := nuosCounter(peak)
+	if e != nil || cur > peakBytes {
 		return NuOSCgroupObservation{}, fmt.Errorf("invalid memory peak")
 	}
 	count, e := nuosCounter(pids)
 	if e != nil {
 		return NuOSCgroupObservation{}, e
 	}
-	return NuOSCgroupObservation{CPUUsageMicroseconds: usage, CPUThrottledPeriods: throttled, MemoryCurrentBytes: cur, MemoryPeakBytes: max, Tasks: count}, nil
+	return NuOSCgroupObservation{CPUUsageMicroseconds: usage, CPUThrottledPeriods: throttled, MemoryCurrentBytes: cur, MemoryPeakBytes: peakBytes, Tasks: count}, nil
 }

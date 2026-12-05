@@ -49,3 +49,35 @@ Exact #430 Codex review was blocked by the configured missing credential.
 Existing CodeRabbit review was explicitly requested; no approval is
 claimed. No automatic HIGH-risk merge, production mutation or paid
 commitment.
+
+## Recovery/runtime convergence
+
+Validation-only ordered merge #436 a933f651b0eceebe647f281c119c113e3320671e
+then #437 3f0a9c2f42b5082cba02b4e4e23aea35d9cea583 preserves exact #432
+and #433, #431, #434/#435 and #427 ancestry. No authority or migrations
+changed relative to #436; runtime plans remain advisory. Hosted #432 run
+47574876650 failed the inherited context-argument diagnostic, already
+corrected in both parents. Hosted #436 run 47575271397 was rejected by
+the protected verification-plan path check on the recovery script; no
+workflow or protection modification, no claim of hosted qualification.
+The earlier #420 changes-requested review and admission RED are retained;
+no blocked privilege repair retried. Fresh cached PostgreSQL 16 harness
+passed migration 038, retirement, lease-clock, verifier SIGKILL, immediate
+DB stop, WAL redo, exact signed receipt recovery and replay. Fedora native
+allocator tests 16/16; standalone Go/Rust workload fixtures built offline
+in separate scratch and passed 14 subcases. Initial workload test invocation
+without prebuilt fixture binaries failed and is retained, then corrected
+according to the existing workload README. No performance promotion.
+Independent approval, genuine admission/epoch issuance, historical data
+reconciliation and complete execution/runner wiring remain release gates.
+
+The concurrent exact #438 merge has the same ordered parents and identical
+executable source as local union ad3cfb8418e60c53c2e342626dd7cdf46d0ac7a1
+before the lint repair; that local commit is retained separately. Use #438
+as the direct parent to avoid duplicate histories. Full-main-baseline lint
+reproduced revive redefines-builtin-id in the cgroup observation parser;
+rename the local maximum variable without changing semantics. No analyzer
+suppression. Independent review of #438 was rate-limited, not approved.
+Actual PostgreSQL 18.7 historical migration/custody, outbox and retirement
+race fixtures passed separately on the identical database source. No
+historical ledger reconciliation or production access is authorized.
