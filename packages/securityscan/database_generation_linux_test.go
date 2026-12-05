@@ -195,6 +195,37 @@ func TestDatabaseGenerationInterruptedPublication(t *testing.T) {
 			t.Fatal("exact retry did not reconcile committed state", e)
 		}
 	})
+	t.Run("advanced state but sync error", func(t *testing.T) {
+		dir := t.TempDir()
+		if e := os.Chmod(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := InitializeDatabaseGeneration(ctx, dir, s, pin, p); e != nil {
+			t.Fatal(e)
+		}
+		next, nextPin := generationFixture(t, pub, priv, "101")
+		failure := errors.New("fixture advance sync failure")
+		e := recordDatabaseGenerationWithSync(ctx, dir, next, nextPin, p, false, func(root *os.Root) error {
+			raw, e := root.ReadFile("current.json")
+			if e != nil {
+				t.Fatal(e)
+			}
+			var state databaseGenerationState
+			if e = json.Unmarshal(raw, &state); e != nil || state.Generation != 101 || state.AuthorizationSHA256 != nextPin.ManifestSHA256 {
+				t.Fatal("advanced state not published", e)
+			}
+			return failure
+		})
+		if !errors.Is(e, failure) {
+			t.Fatal("advance sync failure not retained", e)
+		}
+		if e = AdvanceDatabaseGeneration(ctx, dir, next, nextPin, p); e != nil {
+			t.Fatal("exact advance retry failed", e)
+		}
+		if e = AdvanceDatabaseGeneration(ctx, dir, s, pin, p); e == nil {
+			t.Fatal("older generation accepted after failed sync")
+		}
+	})
 	t.Run("two-link interrupted initialization fails closed", func(t *testing.T) {
 		dir := t.TempDir()
 		if e := os.Chmod(dir, 0700); e != nil {
@@ -214,8 +245,9 @@ func TestDatabaseGenerationInterruptedPublication(t *testing.T) {
 		if e = InitializeDatabaseGeneration(ctx, dir, s, pin, p); e == nil || e.Error() != "invalid generation ledger state" {
 			t.Fatal("interrupted two-link state was not rejected", e)
 		}
-		if e = AdvanceDatabaseGeneration(ctx, dir, s, pin, p); e == nil {
-			t.Fatal("advance bypassed interrupted state")
+		next, nextPin := generationFixture(t, pub, priv, "101")
+		if e = AdvanceDatabaseGeneration(ctx, dir, next, nextPin, p); e == nil || e.Error() != "invalid generation ledger state" {
+			t.Fatal("advance bypassed interrupted state", e)
 		}
 		after, e := os.ReadFile(current)
 		if e != nil || !bytes.Equal(before, after) {
