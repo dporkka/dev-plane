@@ -23,7 +23,7 @@ func (s *scanObservationStub) FetchSecurityScan(_ context.Context, _ RemoteCIQue
 }
 
 func TestSecurityAttestorBindsMeasuredHostAndCurrentLease(t *testing.T) {
-	for _, tc := range []string{"valid", "wrong lease", "wrong worker", "changed snapshot", "changed policy", "wrong artifact", "expired lease", "signing after expiry", "stale receipt", "failed verdict", "wrong attempt", "canceled"} {
+	for _, tc := range []string{"valid", "wrong lease", "wrong worker", "changed snapshot", "changed policy", "wrong artifact", "expired lease", "signing after expiry", "expiry during observation", "expiry before return", "freshness during observation", "clock moves backward", "rollback before return", "freshness before return", "canceled at signing", "canceled at return", "public stale clock", "stale receipt", "failed verdict", "wrong attempt", "canceled"} {
 		t.Run(tc, func(t *testing.T) {
 			a, q, ci := remoteCISetup(t)
 			a.Policy.Purpose = repoprotocol.SecurityScanReceiptPurpose
@@ -58,6 +58,8 @@ func TestSecurityAttestorBindsMeasuredHostAndCurrentLease(t *testing.T) {
 				p.LeaseExpiry = ci.record.StartedAt
 			case "signing after expiry":
 				now = p.LeaseExpiry
+			case "freshness during observation", "freshness before return":
+				p.Scan.MaxAge = 2 * time.Second
 			case "stale receipt":
 				now = now.Add(2 * time.Hour)
 			case "failed verdict":
@@ -67,7 +69,34 @@ func TestSecurityAttestorBindsMeasuredHostAndCurrentLease(t *testing.T) {
 			case "canceled":
 				cancel()
 			}
-			receipt, actual, e := a.AttestSecurityScan(ctx, q, host, p, now)
+			clockCalls := 0
+			clock := func() time.Time {
+				clockCalls++
+				if (tc == "expiry during observation" && clockCalls > 1) || (tc == "expiry before return" && clockCalls > 2) {
+					return p.LeaseExpiry
+				}
+				if tc == "freshness during observation" && clockCalls > 1 {
+					return now.Add(2 * time.Second)
+				}
+				if tc == "freshness before return" && clockCalls > 2 {
+					return now.Add(2 * time.Second)
+				}
+				if (tc == "canceled at signing" && clockCalls == 2) || (tc == "canceled at return" && clockCalls == 3) {
+					cancel()
+				}
+				if (tc == "clock moves backward" && clockCalls > 1) || (tc == "rollback before return" && clockCalls > 2) {
+					return now.Add(-time.Nanosecond)
+				}
+				return now
+			}
+			if tc == "public stale clock" {
+				r, m, e := a.AttestSecurityScan(ctx, q, host, p, now)
+				if e == nil || r.Signature != "" || len(m) != 0 {
+					t.Fatal("caller timestamp bypassed host clock")
+				}
+				return
+			}
+			receipt, actual, e := a.attestSecurityScan(ctx, q, host, p, clock)
 			if tc != "valid" {
 				if e == nil || receipt.Signature != "" || len(actual) != 0 {
 					t.Fatal("untrusted observation attested")
