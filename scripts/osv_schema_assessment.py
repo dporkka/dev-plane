@@ -277,10 +277,12 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
         raise ValueError("unexpected shard receipts")
     missing = []
     required = set()
+    observed = {}
     for start, end in expected:
         path = out / f"shard-{start:06d}-{end:06d}.json"
         if path.exists():
-            read_receipt(path, binding, start, end, index[start:end])
+            initial = read_receipt(path, binding, start, end, index[start:end])
+            observed[(start, end)] = initial["receipt_sha256"]
             required.add((start, end))
         else:
             missing.append((archive, schema, out, binding, start, end, index[start:end]))
@@ -303,6 +305,8 @@ def assess(archive, schema, archive_sha256, schema_sha256, out, *, shard_size=81
         path = out / f"shard-{start:06d}-{end:06d}.json"
         if path.exists():
             receipt = read_receipt(path, binding, start, end, index[start:end])
+            if (start, end) in observed and observed[(start, end)] != receipt["receipt_sha256"]:
+                raise ValueError("receipt changed after initial validation")
             receipts.append(receipt["receipt_sha256"])
             if replay:
                 work.append(((archive, schema, out, binding, start, end, index[start:end]), receipt))
