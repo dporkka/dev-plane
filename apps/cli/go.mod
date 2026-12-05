@@ -17,3 +17,5 @@ replace (
 	github.com/ai-dev-control-plane/runtimes => ../../packages/runtimes
 	github.com/ai-dev-control-plane/verifier => ../../packages/verifier
 )
+
+replace github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan
