@@ -106,6 +106,27 @@ func decodeManifest(r io.Reader) (Manifest, error) {
 
 func CapabilityDependencies() map[string][]string {
 	return map[string][]string{
+		"data-source-registry":       {"integrations", "audit"},
+		"source-governance":          {"data-source-registry", "authorization", "audit"},
+		"acquisition-budget":         {"source-governance", "usage-metering"},
+		"governed-acquisition":       {"source-governance", "acquisition-budget", "jobs"},
+		"observation-history":        {"governed-acquisition", "data-lifecycle"},
+		"entity-resolution":          {"observation-history"},
+		"saved-searches":             {"application-search", "entity-resolution"},
+		"change-monitoring":          {"saved-searches", "jobs", "observation-history"},
+		"monitor-notifications":      {"change-monitoring", "notification-preferences"},
+		"economic-intelligence":      {"observation-history", "authorization", "audit"},
+		"supplier-catalog":           {"entity-resolution", "source-governance"},
+		"procurement-comparison":     {"supplier-catalog", "economic-intelligence", "approvals"},
+		"governed-enrichment":        {"governed-acquisition", "acquisition-budget"},
+		"affiliate-directory":        {"entity-resolution", "source-governance", "referral-attribution"},
+		"affiliate-reconciliation":   {"affiliate-commissions", "source-governance"},
+		"market-intelligence":        {"monitor-notifications", "economic-intelligence", "dashboards"},
+		"price-comparison":           {"entity-resolution", "economic-intelligence", "dashboards"},
+		"competitive-intelligence":   {"change-monitoring", "reporting"},
+		"infrastructure-procurement": {"procurement-comparison", "reporting"},
+		"comparison-screens":         {"price-comparison", "data-grid"},
+
 		"identity":                  {"backend", "database"},
 		"identity-oidc":             {"identity"},
 		"identity-embedded":         {"identity"},
