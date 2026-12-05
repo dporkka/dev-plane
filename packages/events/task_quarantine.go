@@ -29,7 +29,7 @@ type TaskQuarantineRecord struct {
 }
 
 func taskQuarantineConfig() nats.StreamConfig {
-	return nats.StreamConfig{Name: TaskQuarantineStream, Subjects: []string{taskQuarantinePrefix + "*"}, Storage: nats.FileStorage, Retention: nats.LimitsPolicy, Discard: nats.DiscardNew, MaxMsgsPerSubject: 1, DiscardNewPerSubject: true, MaxBytes: taskQuarantineMaxBytes, MaxAge: 0}
+	return nats.StreamConfig{Name: TaskQuarantineStream, Subjects: []string{taskQuarantinePrefix + "*"}, Storage: nats.FileStorage, Retention: nats.LimitsPolicy, Discard: nats.DiscardNew, MaxMsgsPerSubject: 1, DiscardNewPerSubject: true, MaxBytes: taskQuarantineMaxBytes, MaxAge: 0, DenyDelete: true, DenyPurge: true}
 }
 
 // PrepareTaskQuarantine creates only the dedicated quarantine stream. It never
@@ -46,8 +46,12 @@ func (b *Bus) PrepareTaskQuarantine() error {
 	if err != nil {
 		return fmt.Errorf("prepare task quarantine: %w", err)
 	}
-	c := info.Config
-	if c.Name != want.Name || len(c.Subjects) != 1 || c.Subjects[0] != want.Subjects[0] || c.Storage != want.Storage || c.Retention != want.Retention || c.Discard != want.Discard || c.MaxMsgsPerSubject != 1 || !c.DiscardNewPerSubject || c.MaxAge != 0 || c.MaxBytes != want.MaxBytes {
+	return validateTaskQuarantinePolicy(info.Config)
+}
+
+func validateTaskQuarantinePolicy(c nats.StreamConfig) error {
+	want := taskQuarantineConfig()
+	if c.Name != want.Name || len(c.Subjects) != 1 || c.Subjects[0] != want.Subjects[0] || c.Storage != want.Storage || c.Retention != want.Retention || c.Discard != want.Discard || c.MaxMsgsPerSubject != 1 || !c.DiscardNewPerSubject || c.MaxAge != 0 || c.MaxBytes != want.MaxBytes || !c.DenyDelete || !c.DenyPurge || c.AllowRollup || c.NoAck || c.Sealed || c.Mirror != nil || len(c.Sources) != 0 || c.SubjectTransform != nil || c.RePublish != nil {
 		return errors.New("incompatible task quarantine stream policy")
 	}
 	return nil
@@ -71,6 +75,15 @@ func (b *Bus) QuarantineTaskEvent(msg *nats.Msg, reason string) error {
 	case "invalid_event", "unsupported_subject", "retry_exhausted":
 	default:
 		return errors.New("invalid quarantine reason")
+	}
+	// Revalidate the existing stream at disposition time. Do not recreate it
+	// during an outage or silently accept an unsafe policy change.
+	info, err := b.js.StreamInfo(TaskQuarantineStream)
+	if err != nil {
+		return fmt.Errorf("inspect quarantine policy: %w", err)
+	}
+	if err := validateTaskQuarantinePolicy(info.Config); err != nil {
+		return err
 	}
 	record := TaskQuarantineRecord{Domain: md.Domain, Consumer: md.Consumer, Stream: md.Stream, Sequence: md.Sequence.Stream, Subject: msg.Subject, Timestamp: md.Timestamp.UTC(), Payload: msg.Data, Reason: reason}
 	data, err := json.Marshal(record)
