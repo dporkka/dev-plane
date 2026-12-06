@@ -47,6 +47,9 @@ func (a RemoteCIAttestor) Attest(ctx context.Context, query RemoteCIQuery) (repo
 		if artifact.Name == repoprotocol.SecurityScanManifestName {
 			return repoprotocol.RemoteCIReceipt{}, errors.New("security scan artifact requires guarded attestor")
 		}
+		if artifact.Name == repoprotocol.NativeOutputArtifact {
+			return repoprotocol.RemoteCIReceipt{}, errors.New("native output artifact requires guarded attestor")
+		}
 	}
 	return repoprotocol.SignRemoteCIReceipt(record, a.Policy.SignerKeyID, a.PrivateKey)
 }
