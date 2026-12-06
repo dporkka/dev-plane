@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev-plane.local/schemas/factory.agent.v1.json",
+  "title": "Factory agent lifecycle observation",
+  "description": "Informational agent lifecycle event. This event never grants authorization or approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "event_id",
+    "workspace_id",
+    "agent_id",
+    "sequence",
+    "state",
+    "occurred_at"
+  ],
+  "properties": {
+    "protocol": { "const": "factory.agent.v1" },
+    "event_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "workspace_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "agent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "previous_state": {
+      "type": "string",
+      "enum": ["starting", "working", "waiting", "needs_approval", "completed", "failed", "cancelled"]
+    },
+    "state": {
+      "type": "string",
+      "enum": ["starting", "working", "waiting", "needs_approval", "completed", "failed", "cancelled"]
+    },
+    "activity": { "type": "string", "maxLength": 128 },
+    "occurred_at": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "not": { "required": ["previous_state"] } },
+      "then": { "properties": { "state": { "const": "starting" } } }
+    }
+  ]
+}
