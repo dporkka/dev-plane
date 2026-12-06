@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "modules": [
+    {"id": "sales", "requires": ["contacts"]},
+    {"id": "contacts", "requires": []}
+  ],
+  "resources": [
+    {"id": "account", "module": "contacts", "tenant_scoped": true,
+      "fields": [{"id": "name", "kind": "string", "required": true}]},
+    {"id": "contact", "module": "contacts", "tenant_scoped": true,
+      "fields": [{"id": "name", "kind": "string", "required": true},
+        {"id": "email", "kind": "email", "required": true}]},
+    {"id": "deal", "module": "sales", "tenant_scoped": true,
+      "fields": [{"id": "name", "kind": "string", "required": true},
+        {"id": "value", "kind": "decimal", "required": false}]}
+  ]
+}
