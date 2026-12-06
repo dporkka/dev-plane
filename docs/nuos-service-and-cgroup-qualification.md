@@ -120,3 +120,20 @@ service renderer must succeed; invalid profiles return no partial plan.
 This remains a data-only advisory projection: it does not establish catalog
 trust, parse an external policy, enforce cgroups, install services, or authorize
 execution. The trusted controller retains those responsibilities.
+
+### Advisory generation transition contract
+
+PlanNuOSGenerationTransition projects a caller-supplied snapshot into a proposed
+next state: stage an immutable SHA-256 manifest identity, observe provisional
+boot, confirm only the exact pending identity after a health observation, or
+discard the pending generation and retain the confirmed recovery identity.
+Each transition increments the expected revision; stale revisions, malformed
+identities, duplicate observations, conflicting candidates and unconfirmed
+health are rejected without partial state. The result never authorizes execution.
+
+This is not an installer, durable state store, authenticated health receipt,
+anti-downgrade mechanism, boot selector, or transactional filesystem update.
+The existing trusted installer/controller must independently verify artifacts,
+health, recovery compatibility and freshness, and atomically compare and
+persist state before any boot change. Native interruption and power-loss
+qualification of that installer remains outstanding.
