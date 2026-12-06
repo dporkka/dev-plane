@@ -153,3 +153,16 @@ func TestCaptureRejectsUnsafeRootAndOversized(t *testing.T) {
 		t.Fatal("accepted oversized raw")
 	}
 }
+
+func TestRTKFilterDiagnosticFallsBack(t *testing.T) {
+	root := privateDir(t)
+	path := filepath.Join(root, "fake-rtk-warning")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'filtered'\nprintf 'filter diagnostic' >&2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw := Result{Stdout: []byte("complete native output")}
+	r, err := Present(context.Background(), root, raw, Policy{true, 1, "pytest"}, RTKFilter(path))
+	if err != nil || r.Compacted || !bytes.Equal(r.Stdout, raw.Stdout) || r.ExitCode != raw.ExitCode {
+		t.Fatalf("diagnostic must retain raw output: %+v %v", r, err)
+	}
+}
