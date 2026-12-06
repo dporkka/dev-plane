@@ -64,3 +64,19 @@ The PostgreSQL fixture uses the same resource engine for three unrelated
 resource definitions (assets, locations, operational metrics), including
 tenant denial and conflicting revisions. This is not a claim that three
 complete generated applications have been delivered.
+
+## Catalog convergence and membership continuation
+
+The exact advisory planner and graph test from #451
+(ed5eb44e4fab3f7c11a23c6c7845625532641934) are reused byte-for-byte in
+packages/repoprotocol/factoryspec, and the existing CLI delegates to the
+shared planner. All 101 capabilities remain plan-only. This is a scoped
+source reconciliation of the advisory package, not a merge of #451's
+execution/authority ancestors. Its separate exact history remains intact.
+
+The previous 0.1.0 integrity candidate remains preserved in #452 at
+provider SHA256 d15eb9ef1fc09c9136ecfde03b35d1db29ede93e4e8e6b9e8f9d9e9f06678397.
+The new 0.2.0 candidate is review-required, never a generation grant.
+The new version is not an in-place upgrade procedure. No release admission,
+production identity provider, live admin mutation transport or production
+database migration has been authorized.
