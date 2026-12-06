@@ -397,3 +397,9 @@ No trust provisioning or new operational source authority is enabled here.
 See [advisory intelligence capability planning](application-factory-intelligence.md).
 
 See [advisory application foundation capabilities](application-factory-foundation.md) for resource, import, reliability and application maintenance planning.
+
+## Advisory stack selection
+
+See [Application Factory stack advisor](application-factory-stack-advisor.md) for the offline stack-options and JSON/TOML stack-advise interfaces and their planned API, MCP, interactive UI and Dev Plan handoff. Discovery is not provider admission.
+
+See [advisory resource contracts](application-factory-resource-contract.md) for the language-neutral resource and module validator.

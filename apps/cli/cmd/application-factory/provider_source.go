@@ -93,7 +93,13 @@ func sourcePathAllowed(provider, name string) bool {
 	}
 }
 
+// Product repositories can be architectural references, never scaffold donors.
+// This deny binds both the canonical repository name and its immutable GitHub ID.
 func validateSourcePolicy(p sourcePolicy) error {
+	if strings.EqualFold(p.Repository, "dporkka/adacavo") || p.RepositoryID == 1051766141 {
+		return fmt.Errorf("reference application is not an eligible scaffold source")
+	}
+
 	if p.Version != 1 || p.Entitlement != "private-source-read" ||
 		(p.Provider != "ferrakit" || p.License != "MIT") && (p.Provider != "go-saas" || p.License != "Apache-2.0") {
 		return fmt.Errorf("explicit supported private-source-read policy and matching license required")

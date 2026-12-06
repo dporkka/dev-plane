@@ -45,6 +45,7 @@ type GenerationReceipt struct {
 
 func providerRegistry() []provider {
 	return []provider{
+		fastifyCandidate(),
 		{"database", "postgres", "1.0.0", "scaffold-only", 1, []templatePin{
 			{"migrations/001_bootstrap.sql", "templates/001_bootstrap.sql.txt", "eba1cbe38ddbc63d44b9a04d6235c8df081940c68970ef44296a58f55397404c"},
 		}},
@@ -189,6 +190,9 @@ func renderPlan(p Plan) (GenerationReceipt, map[string][]byte, error) {
 		}
 		if found == nil || found.ContractVersion != p.Version {
 			return GenerationReceipt{}, nil, fmt.Errorf("provider unavailable for generation: %s/%s", s.ID, s.Provider)
+		}
+		if found.Readiness == "review-required" {
+			return GenerationReceipt{}, nil, fmt.Errorf("provider review required: %s/%s", s.ID, s.Provider)
 		}
 		r.Providers = append(r.Providers, *found)
 		for _, pin := range found.Templates {

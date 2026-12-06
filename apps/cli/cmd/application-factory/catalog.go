@@ -41,6 +41,10 @@ func capabilityCatalog() CapabilityCatalog {
 	for _, p := range providerRegistry() {
 		d := CatalogProvider{Step: p.Step, ID: p.ID, Version: p.Version, Readiness: p.Readiness, ContractVersion: p.ContractVersion, SHA256: providerIdentity(p), License: "unverified", LicenseScope: "no redistribution claim", Constraint: "subject to renderPlan acceptance"}
 		switch {
+		case p.Step == "backend" && p.ID == "typescript":
+			d.Constraint = "independent Fastify candidate; integrity pins only; generation denied pending independent review"
+			d.License = "MIT"
+			d.LicenseScope = "original scaffold; dependency licenses require independent admission"
 		case p.Step == "backend" && p.ID == "go" && p.Version == "1.0.0":
 			d.Constraint = "headless scaffold"
 
