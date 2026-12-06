@@ -206,11 +206,14 @@ func RTKFilter(path string) Filter {
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "NO_COLOR=1"}
 		cmd.Stdin = bytes.NewReader(input)
-		var stdout boundedBuffer
+		var stdout, stderr boundedBuffer
 		cmd.Stdout = &stdout
-		cmd.Stderr = io.Discard
+		cmd.Stderr = &stderr
 		if e = cmd.Run(); e != nil {
 			return nil, e
+		}
+		if stderr.Len() != 0 {
+			return nil, fmt.Errorf("filter emitted diagnostics")
 		}
 		return bytes.Clone(stdout.Bytes()), nil
 	}

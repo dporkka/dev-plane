@@ -13,7 +13,7 @@ digest to the authenticated execution attempt before any production use.
 
 Only explicitly enabled successful, sufficiently large stdout with empty
 stderr and a supported profile is eligible. Native failures, stderr,
-unsupported profiles and failed, empty or expanding projections retain raw
+unsupported profiles, filter stderr diagnostics and failed, empty or expanding projections retain raw
 output. An RTK subprocess receives only fixed pipe/filter arguments and
 captured bytes on stdin, never original command arguments. A minimal
 environment, temporary directory, output cap and timeout limit the adapter;
