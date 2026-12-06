@@ -250,3 +250,20 @@ func TestPrivateSourcePinnedFileReceipt(t *testing.T) {
 		t.Fatal("exact-byte mutation admitted")
 	}
 }
+
+func TestPrivateSourceDeniesReferenceApplicationDonor(t *testing.T) {
+	for _, tc := range []struct {
+		repo string
+		id   int64
+	}{
+		{"dporkka/adacavo", 7},
+		{"DPORKKA/Adacavo", 7},
+		{"example/renamed", 1051766141},
+	} {
+		p, _, _ := fixturePolicy()
+		p.Repository, p.RepositoryID = tc.repo, tc.id
+		if err := validateSourcePolicy(p); err == nil {
+			t.Fatalf("reference-only repository admitted: %s", tc.repo)
+		}
+	}
+}
