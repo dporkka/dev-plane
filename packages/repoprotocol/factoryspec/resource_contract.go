@@ -26,10 +26,14 @@ type ResourceDefinition struct {
 	Fields       []ResourceField `json:"fields"`
 }
 type ResourceContractPlan struct {
-	Version   int                  `json:"version"`
-	Mode      string               `json:"mode"`
-	Modules   []ResourceModule     `json:"modules"`
-	Resources []ResourceDefinition `json:"resources"`
+	Version       int                    `json:"version"`
+	Mode          string                 `json:"mode"`
+	Modules       []ResourceModule       `json:"modules"`
+	Resources     []ResourceDefinition   `json:"resources"`
+	Relationships []ResourceRelationship `json:"relationships,omitempty"`
+	Roles         []string               `json:"roles,omitempty"`
+	DefaultAccess string                 `json:"default_access,omitempty"`
+	Policies      []ResourcePolicy       `json:"policies,omitempty"`
 }
 
 var resourceID = regexp.MustCompile("^[a-z][a-z0-9_]{0,62}$")
@@ -50,12 +54,12 @@ func ValidateResourceContract(r io.Reader) (ResourceContractPlan, error) {
 	if _, err = dec.Token(); err != io.EOF {
 		return zero, invalid
 	}
-	root, err := specObject(raw, []string{"version", "modules", "resources"}, nil)
+	root, err := specObject(raw, []string{"version", "modules", "resources"}, []string{"relationships", "roles", "default_access", "policies"})
 	if err != nil {
 		return zero, invalid
 	}
 	var version int
-	if json.Unmarshal(root["version"], &version) != nil || version != 1 {
+	if json.Unmarshal(root["version"], &version) != nil || (version != 1 && version != 2) || (version == 1 && len(root) != 3) {
 		return zero, invalid
 	}
 	var modules, resources []json.RawMessage
@@ -149,5 +153,9 @@ func ValidateResourceContract(r io.Reader) (ResourceContractPlan, error) {
 		result = append(result, def)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
-	return ResourceContractPlan{Version: 1, Mode: "plan-only", Modules: ordered, Resources: result}, nil
+	plan := ResourceContractPlan{Version: version, Mode: "plan-only", Modules: ordered, Resources: result}
+	if version == 2 && !validateResourceV2(root, &plan) {
+		return zero, invalid
+	}
+	return plan, nil
 }
