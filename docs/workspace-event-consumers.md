@@ -41,15 +41,18 @@ Consumers must:
 
 The current Syntyr Console Kit is a private static HTML prototype without a live backend, authentication or billing. It is not a safe direct NATS consumer. Do not embed NATS credentials in browser code, inject tenant events into static files, or imply that its screens show live agent state.
 
-A future hosted Syntyr operator console should consume these events through an authenticated server-side relay:
-- Verify user and organization membership before choosing the tenant subject.
-- Keep NATS credentials server-side with least-privilege subject access.
-- Expose a tenant-filtered authenticated SSE/WebSocket endpoint or query API.
-- On reconnect, reconcile from an authorized workspace snapshot before applying newer events.
+The Dev Plane API now exposes `GET /api/v1/workspaces/events` as an authenticated SSE relay. Its organization scope is derived exclusively from the JWT; it rechecks active membership and ignores any client-supplied organization selector. Each connection creates a non-durable JetStream consumer filtered to `workspaces.<org>.>` and replays the currently retained 30-day history on first connect. `Last-Event-ID` resumes after a previously delivered stream sequence, and the relay verifies that the cursor belongs to one of the same organization's allowed event subjects before subscribing. Absolute working-directory paths are removed before SSE serialization. A bounded buffer disconnects slow consumers rather than silently dropping events; clients should reconnect with their last delivered cursor.
+
+The first-connect replay is not a complete authoritative snapshot: sessions older than the 30-day retention window are not represented. The authenticated API still needs a canonical snapshot source for interactive Herdr/tmux/Zellij workspaces before Syntyr can claim a full current-state view.
+
+A future hosted Syntyr operator console should consume this endpoint rather than connect to NATS directly:
+- Authenticate with a Dev Plane JWT using a server-side fetch/SSE client; native browser EventSource cannot set Authorization headers.
+- On initial load, obtain an authorized workspace snapshot from a future canonical interactive-session provider; the retained event history is not a full snapshot for sessions older than 30 days.
+- On reconnect, resume from the last emitted `id` and handle 400 expired/cross-tenant cursors by reloading the snapshot.
 - Persist or replay cursor/dedup state server-side; the in-memory UI is not authoritative.
 - Treat event metadata and workspace labels as untrusted display strings.
 
-The relay and hosted console are separate release work. The events and NATS subjects in this repository are the producer contract only; no public event feed or unauthenticated console endpoint is added here.
+The authenticated Dev Plane SSE relay is implemented, but the hosted Syntyr client and canonical snapshot provider remain separate release work. No public event feed, browser NATS credentials, or unauthenticated console endpoint is added.
 
 ## Local CLI publishing
 

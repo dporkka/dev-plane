@@ -87,7 +87,7 @@ func DefaultStreamConfigs() []nats.StreamConfig {
 			Storage:    nats.FileStorage,
 			Retention:  nats.LimitsPolicy,
 			MaxAge:     30 * 24 * time.Hour,
-			MaxMsgSize: 32 * 1024,
+			MaxMsgSize: MaxWorkspaceEventBytes,
 		},
 	}
 }
@@ -157,7 +157,6 @@ func workspaceStreamConfigMatches(got, want nats.StreamConfig) bool {
 func (b *Bus) ensureStream(cfg nats.StreamConfig) error {
 	_, err := b.js.AddStream(&cfg)
 	if err != nil {
-		// Stream may already exist; preserve the established idempotent behavior.
 		if strings.Contains(err.Error(), "already in use") || strings.Contains(err.Error(), "stream name already in use") {
 			b.mu.Lock()
 			b.streams[cfg.Name] = cfg
