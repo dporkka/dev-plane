@@ -109,3 +109,14 @@ documentation-only updates after tests. No hosted approval claimed.
 
 Evidence: /home/andressa/nuos-integration.qwsvhOjD/continuation.B7X6mAgw/evidence
 SERVICE-CGROUP-SHA256SUMS (22 entries): 10e86b91efb414b1b6a9a30fc2f1e3dc7dff42728c1497ed15e3d24ef17948dc.
+
+### Advisory resource-bounded composition
+
+`PlanNuOSSystem` combines the existing offline worker plan and typed Dinit
+manifest under a versioned profile with an explicit maximum service count.
+The worker's CPU, memory, disk and deadline limits apply to the whole worker,
+not individually to every service. Both the existing worker planner and
+service renderer must succeed; invalid profiles return no partial plan.
+This remains a data-only advisory projection: it does not establish catalog
+trust, parse an external policy, enforce cgroups, install services, or authorize
+execution. The trusted controller retains those responsibilities.
