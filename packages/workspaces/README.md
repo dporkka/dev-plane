@@ -39,12 +39,40 @@ Each event carries stable `event_id`, `workspace_id`, `agent_id`, monotonically 
 
 The canonical JSON Schema is `schema/agent-event-v1.schema.json`.
 
-## Initial scope
+## Local command adapters
 
-This package provides contracts, validation and deterministic backend selection. Concrete OS/terminal adapters are intentionally implemented behind this interface and qualified independently. The existing dotfiles `factory-workspace` command currently supports Herdr, tmux and opt-in Zellij; ET remains a transport (not a workspace manager), while pyinfra remains a provisioning tool (not a terminal multiplexer).
+The package includes concrete Herdr, tmux and Zellij adapters in `exec.go`. They invoke native CLIs directly with argv (never through a shell), validate session IDs before interpolating them into arguments, and expose a `CommandRunner` seam for deterministic tests. `NewLocalRegistry()` wires all three adapters without starting daemons or sessions. The registry performs readiness checks at selection time.
+
+Herdr reports existing workspace IDs and labels from its JSON CLI; creation/focus/close use the Herdr workspace commands. tmux uses exact session-name targets, detached session creation and a local attach-command descriptor. Zellij uses background session creation with the requested working directory, a local attach-command descriptor and explicit session termination. `AttachCommand` returns argv to a local CLI; the control-plane API must never execute it in its own process. The terminal user's local CLI performs the actual attach.
+
+The adapters are intentionally command-level integrations, not a remote protocol or daemon. On multi-user hosts, the runner process identity and allowed working-directory roots must be enforced by the host policy layer. ET remains a transport (not a workspace manager), while pyinfra remains a provisioning tool (not a terminal multiplexer).
 
 ## Test
 
 ```bash
 go test ./...
 ```
+
+## Example: local workspace discovery
+
+```go
+registry, err := workspaces.NewLocalRegistry()
+if err != nil {
+    return err
+}
+backend, err := registry.Select(ctx, workspaces.Selection{
+    Backend: workspaces.BackendAuto,
+    Mode:    workspaces.ModeInteractive,
+})
+if err != nil {
+    return err
+}
+items, err := backend.List(ctx)
+if err != nil {
+    return err
+}
+```
+
+For a local attach action, resolve a listed workspace ID and pass
+`backend.AttachCommand(id)` to the terminal-owning CLI process. The control-plane
+API and background worker should not run that interactive command themselves.
