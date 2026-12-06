@@ -17,9 +17,24 @@ psql_cmd=(psql -X -v ON_ERROR_STOP=1 -h "$root/socket" -p 5432 -U "$admin")
 "${psql_cmd[@]}" -d postgres -c 'CREATE DATABASE foundation_test' >/dev/null
 "${psql_cmd[@]}" -d foundation_test -f migrations/001_sample_records.sql >/dev/null
 "${psql_cmd[@]}" -d foundation_test -f migrations/002_resource_records.sql >/dev/null
+"${psql_cmd[@]}" -d foundation_test -f migrations/003_memberships.sql >/dev/null
 "${psql_cmd[@]}" -d foundation_test <<'SQL' >/dev/null
 CREATE ROLE foundation_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 GRANT USAGE ON SCHEMA public TO foundation_runtime;
+GRANT SELECT ON foundation_memberships, foundation_roles, foundation_role_permissions TO foundation_runtime;
+INSERT INTO foundation_roles VALUES
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','editor'),
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','empty'),
+ ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','editor');
+INSERT INTO foundation_role_permissions VALUES
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','editor','assets:read'),
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','editor','assets:write'),
+ ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','editor','other:read');
+INSERT INTO foundation_memberships VALUES
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','fixture-a','alice','editor',true),
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','fixture-a','bob','empty',true),
+ ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','fixture-a','charlie','editor',true);
+
 GRANT SELECT, INSERT ON sample_records TO foundation_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON foundation_records TO foundation_runtime;
 GRANT USAGE, SELECT ON SEQUENCE sample_records_id_seq TO foundation_runtime;
@@ -30,3 +45,5 @@ SQL
 FOUNDATION_TEST_SOCKET="$root/socket" node dist/integration/postgres.js
 
 FOUNDATION_TEST_SOCKET="$root/socket" node dist/integration/resource-postgres.js
+
+FOUNDATION_TEST_SOCKET="$root/socket" FOUNDATION_TEST_OWNER="$admin" node dist/integration/membership-postgres.js
