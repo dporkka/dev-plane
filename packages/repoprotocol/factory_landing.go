@@ -35,6 +35,21 @@ type FactoryLandingStatement struct {
 // server, never inferred from the statement or receipt. This pure verifier
 // does not confer mutation authority or perform a durable completion.
 func VerifyFactoryLanding(raw []byte, receipt RemoteCIReceipt, expected FactoryLandingScope, gates []string, landingPolicy RemoteCIPolicy, gatePolicies map[string]RemoteCIPolicy) error {
+	return verifyFactoryLanding(raw, receipt, expected, gates, landingPolicy, gatePolicies, nil)
+}
+
+// VerifyFactoryLandingWithRegression requires independently resolved current
+// regression custody in addition to the original exact landing policy. It is
+// a pure verification boundary, not a live merge or issuer enrollment.
+func VerifyFactoryLandingWithRegression(raw []byte, receipt RemoteCIReceipt, expected FactoryLandingScope, gates []string, landingPolicy RemoteCIPolicy, gatePolicies map[string]RemoteCIPolicy, regression RegressionGateInput) error {
+	scope := regression.Policy.Scope
+	if scope.Repository != expected.Repository || scope.WorkItemID != expected.WorkItemID || scope.BaseSHA != expected.BaseSHA || scope.HeadSHA != expected.HeadSHA || scope.Generation != expected.Generation {
+		return errors.New("regression qualification landing scope mismatch")
+	}
+	return verifyFactoryLanding(raw, receipt, expected, gates, landingPolicy, gatePolicies, &regression)
+}
+
+func verifyFactoryLanding(raw []byte, receipt RemoteCIReceipt, expected FactoryLandingScope, gates []string, landingPolicy RemoteCIPolicy, gatePolicies map[string]RemoteCIPolicy, regression *RegressionGateInput) error {
 	if len(raw) == 0 || len(raw) > 1<<20 || len(gates) == 0 || len(gates) > 256 || expected.Generation <= 0 || !validHexDigest(expected.PreviewSHA256, 64) || !validHexDigest(expected.BaseSHA, 40) || !validHexDigest(expected.HeadSHA, 40) {
 		return errors.New("invalid factory landing scope or bounds")
 	}
@@ -88,9 +103,9 @@ func VerifyFactoryLanding(raw []byte, receipt RemoteCIReceipt, expected FactoryL
 		if !required[gate.Name] {
 			return errors.New("unexpected factory landing gate")
 		}
-		if gate.RemoteCI != nil && gatePolicies[gate.Name].Repository != expected.Repository {
+		if gate.RemoteCI != nil && gate.Name != GateRegressionQualification && gatePolicies[gate.Name].Repository != expected.Repository {
 			return errors.New("factory remote gate repository mismatch")
 		}
 	}
-	return s.Evidence.ValidateHeadWithRemoteCI(expected.HeadSHA, gatePolicies)
+	return s.Evidence.validateHead(expected.HeadSHA, gatePolicies, regression)
 }

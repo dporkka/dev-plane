@@ -61,3 +61,22 @@ isolation. The trusted issuer must actually establish checkout identity,
 test source and scenario custody, independent authorship and execution.
 Never place its signing key in an implementation workspace. This change
 does not configure an issuer or turn advisory proposals into release gates.
+
+### Regression gate consumption
+
+A regression-purpose signed receipt cannot satisfy a generic executable
+gate. The reserved `regression_qualification` gate rejects local execution
+and the legacy remote-CI path, even when a caller supplies a matching
+generic CI policy. `ValidateHeadWithRegression` requires the original
+canonical statement, report and independently resolved current policy.
+`VerifyFactoryLandingWithRegression` additionally matches repository,
+work item, base, head and generation to the existing trusted landing scope;
+the original independent-review and human-approval requirements remain.
+
+The current worker/API callers retain their existing fail-closed paths.
+There is no live enrollment or resolver in this change; do not configure
+a repository-owned command under the reserved gate name. A future
+transaction-scoped resolver must retrieve the authoritative issuer, author
+custody, scenario and report, check revocation and verify the exact current
+attempt. The input to this pure verification entrypoint is not agent
+authority, and qualification is not approval.
