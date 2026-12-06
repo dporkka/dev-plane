@@ -1,9 +1,46 @@
 package events
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestWorkspaceCursorIsBoundToAuthenticatedTenantAndPayload(t *testing.T) {
+	workspace := WorkspaceEvent{
+		Protocol: WorkspaceEventProtocol, EventID: "evt-1", OrganizationID: "org-123",
+		WorkspaceID: "ws-1", Backend: "tmux", Action: WorkspaceCreated,
+		OccurredAt: "2026-12-06T20:00:00Z",
+	}
+	workspaceData, _ := json.Marshal(workspace)
+	if err := validateWorkspaceCursor("org-123", "workspaces.org-123.created", workspaceData); err != nil {
+		t.Fatalf("valid tenant cursor rejected: %v", err)
+	}
+	agent := WorkspaceAgentStateEvent{
+		Protocol: WorkspaceAgentProtocol, EventID: "evt-2", OrganizationID: "org-123",
+		WorkspaceID: "ws-1", AgentID: "agent-1", Sequence: 1, State: "starting",
+		OccurredAt: "2026-12-06T20:00:00Z",
+	}
+	agentData, _ := json.Marshal(agent)
+	if err := validateWorkspaceCursor("org-123", "workspaces.org-123.agent.state", agentData); err != nil {
+		t.Fatalf("valid agent cursor rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		subject string
+		data    []byte
+	}{
+		{"workspaces.org-999.created", workspaceData},
+		{"workspaces.org-1234.created", workspaceData},
+		{"tasks.completed", workspaceData},
+		{"workspaces.org-123.created", []byte("not-json")},
+		{"workspaces.org-123.created", []byte(`{"protocol":"factory.workspace.v1","event_id":"e","organization_id":"org-999","workspace_id":"w","backend":"tmux","action":"created","occurred_at":"2026-12-06T20:00:00Z"}`)},
+		{"workspaces.org-123.closed", workspaceData},
+	} {
+		if err := validateWorkspaceCursor("org-123", tc.subject, tc.data); err == nil {
+			t.Errorf("invalid or cross-tenant cursor subject %q accepted", tc.subject)
+		}
+	}
+}
 
 func TestWorkspaceSubjectsAreTenantScopedAndRejectNATSWildcards(t *testing.T) {
 	created, err := WorkspaceCreatedSubject("org-123")

@@ -2004,6 +2004,25 @@ func buildPaths() map[string]PathItem {
 			},
 		},
 	}
+	paths["/api/v1/workspaces/events"] = PathItem{
+		Get: &Operation{
+			Tags:        []string{"Workspaces"},
+			Summary:     "Stream the authenticated organization's workspace events (SSE)",
+			Description: "The organization is derived exclusively from the bearer token. Last-Event-ID is a JetStream stream sequence bound to a prior event from the same organization. The first connection replays the stream's retained 30-day history, then streams new events; history is not a complete authoritative snapshot for older workspaces. This endpoint does not authorize workspace commands.",
+			OperationID: "streamWorkspaceEvents",
+			Security:    []SecurityRequirement{{"bearerAuth": {}}},
+			Parameters: []Parameter{
+				{Name: "Last-Event-ID", In: "header", Required: false, Schema: &Schema{Type: "string"}, Description: "Resume after a previously delivered tenant-owned JetStream sequence"},
+			},
+			Responses: map[string]Response{
+				"200": {Description: "Tenant-filtered Server-Sent Events stream"},
+				"400": {Description: "Invalid or cross-tenant resume cursor"},
+				"401": {Description: "Missing or invalid bearer token"},
+				"403": {Description: "Active organization membership required"},
+				"503": {Description: "Workspace event stream unavailable"},
+			},
+		},
+	}
 	paths["/api/v1/workspaces/{id}"] = PathItem{
 		Get: &Operation{
 			Tags:        []string{"Workspaces"},

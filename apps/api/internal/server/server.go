@@ -79,7 +79,7 @@ func (s *Server) routes() {
 	s.router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   s.config.AllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Last-Event-ID", "X-Request-ID"},
 		ExposedHeaders:   []string{"Link", "X-Trace-ID"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -206,6 +206,7 @@ func (s *Server) routes() {
 
 			// Workspaces
 			r.Get("/tasks/{taskID}/workspaces", h.ListTaskWorkspaces)
+			r.Get("/workspaces/events", h.StreamWorkspaceEvents)
 			r.Get("/workspaces/{id}", h.GetWorkspace)
 			r.Post("/workspaces/{id}/destroy", h.DestroyWorkspace)
 			r.Get("/workspaces/{id}/diff", h.GetWorkspaceDiff)
