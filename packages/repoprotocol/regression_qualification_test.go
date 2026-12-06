@@ -53,6 +53,84 @@ func TestRegressionQualificationRequiresIndependentExactScope(t *testing.T) {
 	if err := VerifyRegressionQualification(raw, report, receipt, policy, now); err != nil {
 		t.Fatal(err)
 	}
+	// A signed qualification receipt is not a generic executable gate:
+	// even pinned CI policy alone does not establish its report or scope.
+	t.Run("generic_gate_cannot_consume_qualification_receipt", func(t *testing.T) {
+		bundle := EvidenceBundle{WorkItemID: scope.WorkItemID, BaseSHA: scope.BaseSHA, HeadSHA: scope.HeadSHA, Gates: []GateEvidence{{Name: "test", Status: GatePassed, RemoteCI: &receipt}}}
+		if bundle.ValidateHeadWithRemoteCI(scope.HeadSHA, map[string]RemoteCIPolicy{"test": policy.CI}) == nil {
+			t.Fatal("generic gate accepted qualification receipt without statement or report")
+		}
+	})
+	t.Run("reserved_gate_cannot_use_local_execution", func(t *testing.T) {
+		bundle := EvidenceBundle{WorkItemID: scope.WorkItemID, BaseSHA: scope.BaseSHA, HeadSHA: scope.HeadSHA, Gates: []GateEvidence{{Name: "regression_qualification", Status: GatePassed, Command: "true", Execution: &GateExecution{SessionID: "session", AttemptID: "attempt", Outcome: GateExecutionCompleted, ExitCode: codePtr(0), StartedAt: now.Add(-time.Second), FinishedAt: now}}}}
+		if bundle.ValidateHead(scope.HeadSHA) == nil {
+			t.Fatal("reserved regression gate accepted local execution")
+		}
+	})
+	t.Run("trusted_gate_and_landing_custody", func(t *testing.T) {
+		input := RegressionGateInput{Statement: raw, Report: report, Policy: policy, Now: now}
+		bundle := EvidenceBundle{WorkItemID: scope.WorkItemID, BaseSHA: scope.BaseSHA, HeadSHA: scope.HeadSHA, Gates: []GateEvidence{{Name: GateRegressionQualification, Status: GatePassed, RemoteCI: &receipt}, {Name: GateHumanApproval, Status: GatePassed}, {Name: GateIndependentReview, Status: GatePassed}}}
+		if err := bundle.ValidateHeadWithRegression(scope.HeadSHA, nil, input); err != nil {
+			t.Fatal(err)
+		}
+		if bundle.ValidateHeadWithRemoteCI(scope.HeadSHA, map[string]RemoteCIPolicy{GateRegressionQualification: policy.CI}) == nil {
+			t.Fatal("legacy path accepted regression receipt")
+		}
+		bad := input
+		bad.Report = []byte("changed")
+		if bundle.ValidateHeadWithRegression(scope.HeadSHA, nil, bad) == nil {
+			t.Fatal("tampered report accepted")
+		}
+		bad = input
+		bad.Policy.Scope.WorkItemID = "different"
+		if bundle.ValidateHeadWithRegression(scope.HeadSHA, nil, bad) == nil {
+			t.Fatal("wrong work item accepted")
+		}
+		if bundle.ValidateHeadWithRegression(scope.HeadSHA, map[string]RemoteCIPolicy{GateRegressionQualification: policy.CI}, input) == nil {
+			t.Fatal("ambiguous policy accepted")
+		}
+		missing := bundle
+		missing.Gates = missing.Gates[1:]
+		if missing.ValidateHeadWithRegression(scope.HeadSHA, nil, input) == nil {
+			t.Fatal("missing required holdout accepted")
+		}
+		landingScope := FactoryLandingScope{OrganizationID: "tenant", PreparationID: "prep", WorkItemID: scope.WorkItemID, Repository: scope.Repository, PreviewSHA256: strings.Repeat("9", 64), BaseSHA: scope.BaseSHA, HeadSHA: scope.HeadSHA, Generation: scope.Generation}
+		landingRaw, e := json.Marshal(FactoryLandingStatement{Version: 1, Scope: landingScope, Evidence: bundle})
+		if e != nil {
+			t.Fatal(e)
+		}
+		landingPub, landingPriv, e := ed25519.GenerateKey(rand.Reader)
+		if e != nil {
+			t.Fatal(e)
+		}
+		landingRecord := record
+		landingRecord.PipelineID = "landing"
+		landingRecord.RunID = "landing-run"
+		hash := sha256.Sum256(landingRaw)
+		landingRecord.Artifacts = []CIArtifact{{Name: factoryLandingArtifact, SHA256: hex.EncodeToString(hash[:]), SizeBytes: int64(len(landingRaw))}}
+		landingReceipt, e := SignRemoteCIReceipt(landingRecord, "landing-key", landingPriv)
+		if e != nil {
+			t.Fatal(e)
+		}
+		landingPolicy := RemoteCIPolicy{Provider: record.Provider, Repository: scope.Repository, DefinitionSHA256: record.DefinitionSHA256, SignerKeyID: "landing-key", PublicKey: landingPub, PipelineID: landingRecord.PipelineID, RunID: landingRecord.RunID, JobID: record.JobID, AttemptID: record.AttemptID}
+		gates := []string{GateRegressionQualification, GateIndependentReview, GateHumanApproval}
+		if e := VerifyFactoryLandingWithRegression(landingRaw, landingReceipt, landingScope, gates, landingPolicy, nil, input); e != nil {
+			t.Fatal(e)
+		}
+		if VerifyFactoryLanding(landingRaw, landingReceipt, landingScope, gates, landingPolicy, nil) == nil {
+			t.Fatal("legacy landing bypassed custody")
+		}
+		bad = input
+		bad.Policy.Scope.Generation++
+		if VerifyFactoryLandingWithRegression(landingRaw, landingReceipt, landingScope, gates, landingPolicy, nil, bad) == nil {
+			t.Fatal("wrong generation accepted")
+		}
+		bad = input
+		bad.Policy.Scope.Repository = "other/repo"
+		if VerifyFactoryLandingWithRegression(landingRaw, landingReceipt, landingScope, gates, landingPolicy, nil, bad) == nil {
+			t.Fatal("wrong repository accepted")
+		}
+	})
 	for _, mutate := range []func(*RegressionQualificationPolicy){
 		func(p *RegressionQualificationPolicy) { p.Scope.Generation++ },
 		func(p *RegressionQualificationPolicy) { p.Scope.TreeSHA = strings.Repeat("9", 40) },
