@@ -70,7 +70,6 @@ func NewHandler(db *sql.DB, logger *slog.Logger) *Handler {
 // Call this after NewHandler to enable event publishing from handlers.
 func (h *Handler) WithEventBus(bus *events.Bus) *Handler {
 	h.eventBus = bus
-	h.workspaceEvents = bus
 	return h
 }
 

@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +67,42 @@ func TestWorkspaceSubjectsAreTenantScopedAndRejectNATSWildcards(t *testing.T) {
 	for _, invalid := range []string{"", "org.*", "org.>", "org space", "org.1"} {
 		if _, err := WorkspaceCreatedSubject(invalid); err == nil {
 			t.Errorf("unsafe organization subject token %q accepted", invalid)
+		}
+	}
+}
+
+func TestWorkspaceEventValidationEnforcesSchemaCharacterLimits(t *testing.T) {
+	base := WorkspaceEvent{Protocol: WorkspaceEventProtocol, EventID: "e", OrganizationID: "org-1", WorkspaceID: "w", Backend: "tmux", Action: "created", OccurredAt: "2026-12-06T20:00:00Z"}
+	for _, mutate := range []func(*WorkspaceEvent){
+		func(e *WorkspaceEvent) { e.EventID = strings.Repeat("é", 129) },
+		func(e *WorkspaceEvent) { e.ActorID = strings.Repeat("a", 129) },
+		func(e *WorkspaceEvent) { e.ProjectID = strings.Repeat("p", 129) },
+		func(e *WorkspaceEvent) { e.WorkspaceID = strings.Repeat("w", 129) },
+		func(e *WorkspaceEvent) { e.Label = strings.Repeat("l", 257) },
+		func(e *WorkspaceEvent) { e.WorkingDirectory = strings.Repeat("/", 4097) },
+		func(e *WorkspaceEvent) { e.Status = strings.Repeat("s", 33) },
+	} {
+		event := base
+		mutate(&event)
+		if err := event.Validate(); err == nil {
+			t.Fatal("overlong event field unexpectedly accepted")
+		}
+	}
+}
+
+func TestWorkspaceAgentEventValidationEnforcesSchemaCharacterLimits(t *testing.T) {
+	base := WorkspaceAgentStateEvent{Protocol: WorkspaceAgentProtocol, EventID: "e", OrganizationID: "org-1", WorkspaceID: "w", AgentID: "a", Sequence: 1, State: "starting", OccurredAt: "2026-12-06T20:00:00Z"}
+	for _, mutate := range []func(*WorkspaceAgentStateEvent){
+		func(e *WorkspaceAgentStateEvent) { e.EventID = strings.Repeat("é", 129) },
+		func(e *WorkspaceAgentStateEvent) { e.ActorID = strings.Repeat("a", 129) },
+		func(e *WorkspaceAgentStateEvent) { e.WorkspaceID = strings.Repeat("w", 129) },
+		func(e *WorkspaceAgentStateEvent) { e.AgentID = strings.Repeat("a", 129) },
+		func(e *WorkspaceAgentStateEvent) { e.Activity = strings.Repeat("x", 129) },
+	} {
+		event := base
+		mutate(&event)
+		if err := event.Validate(); err == nil {
+			t.Fatal("overlong agent field unexpectedly accepted")
 		}
 	}
 }

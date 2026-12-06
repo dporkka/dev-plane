@@ -247,7 +247,7 @@ func buildComponents() Components {
 					"source_id":             {Type: "string", Nullable: true},
 					"title":                 {Type: "string"},
 					"description":           {Type: "string", Nullable: true},
-					"status":                {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", "cancelled"}},
+					"status":                {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", "cancelled"}}, //nolint:misspell // Stable wire spelling used by existing API consumers.
 					"priority":              {Type: "string", Enum: []interface{}{"low", "medium", "high", "urgent"}},
 					"risk_level":            {Type: "string", Enum: []interface{}{"low", "medium", "high", "critical"}},
 					"target_branch":         {Type: "string"},
@@ -296,7 +296,7 @@ func buildComponents() Components {
 					"agent_role":        {Type: "string", Enum: []interface{}{"planner", "implementer", "reviewer", "test_runner", "security_reviewer", "docs_writer", "release_manager"}},
 					"model":             {Type: "string", Nullable: true},
 					"provider":          {Type: "string", Nullable: true},
-					"status":            {Type: "string", Enum: []interface{}{"pending", "queued", "running", "paused", "completed", "failed", "cancelled"}},
+					"status":            {Type: "string", Enum: []interface{}{"pending", "queued", "running", "paused", "completed", "failed", "cancelled"}}, //nolint:misspell // Stable wire spelling used by existing API consumers.
 					"started_at":        {Type: "string", Format: "date-time", Nullable: true},
 					"completed_at":      {Type: "string", Format: "date-time", Nullable: true},
 					"prompt_tokens":     {Type: "integer"},
@@ -509,7 +509,7 @@ func buildComponents() Components {
 					"description": {Type: "string"},
 					"priority":    {Type: "string", Enum: []interface{}{"low", "medium", "high", "urgent"}},
 					"risk_level":  {Type: "string", Enum: []interface{}{"low", "medium", "high", "critical"}},
-					"status":      {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", "cancelled"}},
+					"status":      {Type: "string", Enum: []interface{}{"backlog", "spec_review", "approved", "running", "reviewing", "pr_created", "deploying", "done", "failed", "cancelled"}}, //nolint:misspell // Stable wire spelling used by existing API consumers.
 				},
 			},
 			"CreateProjectRequest": {
@@ -1384,8 +1384,8 @@ func buildPaths() map[string]PathItem {
 				{Name: "id", In: "path", Required: true, Schema: &Schema{Type: "string"}},
 			},
 			Responses: map[string]Response{
-				"200": {Description: "Task cancelled"},
-				"400": {Description: "Task cannot be cancelled"},
+				"200": {Description: "Task cancelled"},           //nolint:misspell // Stable wire spelling used by existing API consumers.
+				"400": {Description: "Task cannot be cancelled"}, //nolint:misspell // Stable wire spelling used by existing API consumers.
 			},
 		},
 	}
@@ -1797,7 +1797,7 @@ func buildPaths() map[string]PathItem {
 		Post: &Operation{
 			Tags:        []string{"Agent Runs"},
 			Summary:     "Retry a failed agent run",
-			Description: "Creates a new queued run from a failed or cancelled run.",
+			Description: "Creates a new queued run from a failed or cancelled run.", //nolint:misspell // Stable wire spelling used by existing API consumers.
 			OperationID: "retryRun",
 			Security:    []SecurityRequirement{{"bearerAuth": {}}},
 			Parameters: []Parameter{
@@ -1840,7 +1840,7 @@ func buildPaths() map[string]PathItem {
 				{Name: "id", In: "path", Required: true, Description: "Run ID", Schema: &Schema{Type: "string"}},
 			},
 			Responses: map[string]Response{
-				"200": {Description: "Agent run cancelled", Content: map[string]MediaType{
+				"200": {Description: "Agent run cancelled", Content: map[string]MediaType{ //nolint:misspell // Stable wire spelling used by existing API consumers.
 					"application/json": {Schema: &Schema{Type: "object", Properties: map[string]*Schema{
 						"status": {Type: "string"},
 						"id":     {Type: "string"},

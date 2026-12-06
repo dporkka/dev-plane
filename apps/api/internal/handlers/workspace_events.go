@@ -161,13 +161,16 @@ func sanitizeWorkspaceStreamMessage(organizationID string, item events.Workspace
 }
 
 func subjectForLifecycle(orgID, action string) string {
-	var subject string
-	if action == events.WorkspaceCreated {
-		subject, _ = events.WorkspaceCreatedSubject(orgID)
-	} else if action == events.WorkspaceClosed {
-		subject, _ = events.WorkspaceClosedSubject(orgID)
+	switch action {
+	case events.WorkspaceCreated:
+		subject, _ := events.WorkspaceCreatedSubject(orgID)
+		return subject
+	case events.WorkspaceClosed:
+		subject, _ := events.WorkspaceClosedSubject(orgID)
+		return subject
+	default:
+		return ""
 	}
-	return subject
 }
 
 func subjectForAgentState(orgID string) string {

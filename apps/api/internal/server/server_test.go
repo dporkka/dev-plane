@@ -29,6 +29,17 @@ func TestNew(t *testing.T) {
 	}
 }
 
+func TestWorkspaceStreamReadinessIsDisabledWithoutNATS(t *testing.T) {
+	cfg := &config.Config{
+		NATSURL: "", JWTSecret: "test-secret-that-is-at-least-thirty-two-bytes",
+		Port: "8080", LogLevel: "info", AllowedOrigins: []string{"http://localhost:3000"},
+	}
+	s := New(cfg, nil, slog.Default())
+	if s.workspaceStreamReady {
+		t.Fatal("workspace event relay must not be enabled without a verified JetStream stream")
+	}
+}
+
 func TestHandler(t *testing.T) {
 	cfg := &config.Config{
 		NATSURL:        "",

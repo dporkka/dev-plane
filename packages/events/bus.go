@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,24 +119,46 @@ func (b *Bus) CreateStreams() error {
 func (b *Bus) CreateWorkspaceStream() error {
 	for _, cfg := range DefaultStreamConfigs() {
 		if cfg.Name == StreamWorkspaces {
-			return b.ensureStream(cfg)
+			return b.ensureWorkspaceStream(cfg)
 		}
 	}
 	return fmt.Errorf("workspace stream configuration is missing")
 }
 
+// ensureWorkspaceStream is strict about existing configuration. Unlike the
+// legacy core-stream helper, a mismatched WORKSPACES stream is not equivalent
+// to success because consumers rely on limits retention and a bounded payload.
+func (b *Bus) ensureWorkspaceStream(cfg nats.StreamConfig) error {
+	_, err := b.js.AddStream(&cfg)
+	if err != nil {
+		if !strings.Contains(err.Error(), "already in use") && !strings.Contains(err.Error(), "stream name already in use") {
+			return fmt.Errorf("create stream %q: %w", cfg.Name, err)
+		}
+		existing, infoErr := b.js.StreamInfo(cfg.Name)
+		if infoErr != nil {
+			return fmt.Errorf("inspect existing workspace stream %q: %w", cfg.Name, infoErr)
+		}
+		if !workspaceStreamConfigMatches(existing.Config, cfg) {
+			return fmt.Errorf("existing workspace stream %q does not match required limits-retention configuration", cfg.Name)
+		}
+	}
+	b.mu.Lock()
+	b.streams[cfg.Name] = cfg
+	b.mu.Unlock()
+	return nil
+}
+
+func workspaceStreamConfigMatches(got, want nats.StreamConfig) bool {
+	return got.Name == want.Name && slices.Equal(got.Subjects, want.Subjects) &&
+		got.Storage == want.Storage && got.Retention == want.Retention &&
+		got.MaxAge == want.MaxAge && got.MaxMsgSize == want.MaxMsgSize && got.Discard == want.Discard
+}
+
 func (b *Bus) ensureStream(cfg nats.StreamConfig) error {
 	_, err := b.js.AddStream(&cfg)
 	if err != nil {
-		// Preserve core stream behavior. The optional workspace stream is
-		// owned by this package, so upgrade its size/retention limits in place
-		// when an earlier version already created it.
+		// Preserve the established idempotent behavior for core streams.
 		if strings.Contains(err.Error(), "already in use") || strings.Contains(err.Error(), "stream name already in use") {
-			if cfg.Name == StreamWorkspaces {
-				if err := b.upgradeWorkspaceStream(cfg); err != nil {
-					return err
-				}
-			}
 			b.mu.Lock()
 			b.streams[cfg.Name] = cfg
 			b.mu.Unlock()
@@ -146,26 +169,6 @@ func (b *Bus) ensureStream(cfg nats.StreamConfig) error {
 	b.mu.Lock()
 	b.streams[cfg.Name] = cfg
 	b.mu.Unlock()
-	return nil
-}
-
-func (b *Bus) upgradeWorkspaceStream(desired nats.StreamConfig) error {
-	info, err := b.js.StreamInfo(StreamWorkspaces)
-	if err != nil {
-		return fmt.Errorf("inspect existing workspace stream: %w", err)
-	}
-	current := info.Config
-	if len(current.Subjects) != 1 || current.Subjects[0] != "workspaces.>" || current.Storage != nats.FileStorage || current.Retention != nats.LimitsPolicy {
-		return fmt.Errorf("existing WORKSPACES stream has unexpected subjects, storage or retention; refusing automatic reconfiguration")
-	}
-	updated := current
-	updated.MaxAge = desired.MaxAge
-	updated.MaxMsgSize = desired.MaxMsgSize
-	if updated.MaxAge != current.MaxAge || updated.MaxMsgSize != current.MaxMsgSize {
-		if _, err := b.js.UpdateStream(&updated); err != nil {
-			return fmt.Errorf("upgrade existing workspace stream limits: %w", err)
-		}
-	}
 	return nil
 }
 

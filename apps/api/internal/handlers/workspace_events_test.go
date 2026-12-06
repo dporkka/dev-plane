@@ -24,6 +24,16 @@ func (d *deadlineRecorder) SetWriteDeadline(time.Time) error {
 	return nil
 }
 
+func TestEventPublisherDoesNotImplicitlyEnableWorkspaceEventSource(t *testing.T) {
+	h := NewHandler(nil, nil).WithEventBus(&events.Bus{})
+	if h.eventBus == nil {
+		t.Fatal("general event publisher was not attached")
+	}
+	if h.workspaceEvents != nil {
+		t.Fatal("workspace event source must be enabled only after WORKSPACES stream provisioning succeeds")
+	}
+}
+
 type fakeWorkspaceEventSource struct {
 	mu       sync.Mutex
 	org      string

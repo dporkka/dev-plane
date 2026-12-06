@@ -46,6 +46,10 @@ func (f *fakeWorkspaceBackend) AttachCommand(id string) ([]string, error) {
 	return []string{"fake-attach", string(f.kind), id}, nil
 }
 
+type failedWriter struct{}
+
+func (failedWriter) Write([]byte) (int, error) { return 0, errors.New("output device unavailable") }
+
 func newFakeWorkspaceRegistry(t *testing.T, backends ...workspaces.Backend) *workspaces.Registry {
 	t.Helper()
 	registry, err := workspaces.NewRegistry(backends...)
@@ -225,6 +229,9 @@ func TestWorkspacesClosePublishesTenantScopedLifecycleEventWhenRequested(t *test
 	if len(published) != 1 || published[0].Action != "closed" || published[0].OrganizationID != "org-42" {
 		t.Fatalf("published events = %#v", published)
 	}
+	if published[0].Label != "" {
+		t.Fatalf("closed event must not use workspace ID as display label: %#v", published[0])
+	}
 }
 
 func TestWorkspacesEventPublishingRequiresTenantAndNeverRollsBackOperation(t *testing.T) {
@@ -245,5 +252,69 @@ func TestWorkspacesEventPublishingRequiresTenantAndNeverRollsBackOperation(t *te
 	}
 	if tmux.created.Key != "build-4" {
 		t.Fatalf("workspace mutation was unexpectedly rolled back: %#v", tmux.created)
+	}
+}
+
+func TestWorkspaceEventTenantIsValidatedBeforeCreateOrClose(t *testing.T) {
+	dir := t.TempDir()
+	tmux := &fakeWorkspaceBackend{kind: workspaces.BackendTmux, caps: []workspaces.Capability{workspaces.CapabilityHeadless}}
+	registry := newFakeWorkspaceRegistry(t, tmux)
+	publish := func(events.WorkspaceEvent) error { return nil }
+	err := runWorkspacesWithHooks([]string{"create", "--key", "build-5", "--cwd", dir, "--backend", "tmux", "--mode", "headless", "--publish-events", "--organization-id", "org.42"}, registry, &strings.Builder{}, nil, publish)
+	if err == nil || !strings.Contains(err.Error(), "invalid --organization-id") {
+		t.Fatalf("invalid create tenant error = %v", err)
+	}
+	if tmux.created.Key != "" {
+		t.Fatal("workspace created before NATS subject validation")
+	}
+	err = runWorkspacesWithHooks([]string{"close", "build-5", "--backend", "tmux", "--publish-events", "--organization-id", "org.42"}, registry, &strings.Builder{}, nil, publish)
+	if err == nil || !strings.Contains(err.Error(), "invalid --organization-id") {
+		t.Fatalf("invalid close tenant error = %v", err)
+	}
+	if tmux.closed != "" {
+		t.Fatal("workspace closed before NATS subject validation")
+	}
+}
+
+func TestWorkspacesCreateAndCloseReportOutputFailureAfterMutation(t *testing.T) {
+	dir := t.TempDir()
+	tmux := &fakeWorkspaceBackend{kind: workspaces.BackendTmux, caps: []workspaces.Capability{workspaces.CapabilityHeadless}}
+	registry := newFakeWorkspaceRegistry(t, tmux)
+	err := runWorkspacesWithRegistry([]string{"create", "--key", "build-output", "--cwd", dir, "--backend", "tmux", "--mode", "headless"}, registry, failedWriter{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "was created") {
+		t.Fatalf("create output error = %v", err)
+	}
+	if tmux.created.Key != "build-output" {
+		t.Fatal("expected create mutation to have completed")
+	}
+	err = runWorkspacesWithRegistry([]string{"close", "build-output", "--backend", "tmux"}, registry, failedWriter{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "was closed") {
+		t.Fatalf("close output error = %v", err)
+	}
+	if tmux.closed != "build-output" {
+		t.Fatal("expected close mutation to have completed")
+	}
+}
+
+func TestWorkspaceListReportsWriterErrors(t *testing.T) {
+	tmux := &fakeWorkspaceBackend{kind: workspaces.BackendTmux, caps: []workspaces.Capability{workspaces.CapabilityHeadless}}
+	registry := newFakeWorkspaceRegistry(t, tmux)
+	if err := runWorkspacesWithRegistry([]string{"list", "--backend", "tmux", "--mode", "headless"}, registry, failedWriter{}, nil); err == nil {
+		t.Fatal("list output error was ignored")
+	}
+}
+
+func TestWorkspaceEventPublicationFlagDetection(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"create", "--publish-events", "--key=x"}, true},
+		{[]string{"close", "--publish-events=true"}, true},
+		{[]string{"list", "--json"}, false},
+	} {
+		if got := requestsWorkspaceEventPublication(tc.args); got != tc.want {
+			t.Errorf("requestsWorkspaceEventPublication(%#v)=%v want %v", tc.args, got, tc.want)
+		}
 	}
 }
