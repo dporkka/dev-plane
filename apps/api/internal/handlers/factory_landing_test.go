@@ -115,4 +115,5 @@ func TestFactoryLandingPostgres(t *testing.T) {
 	}
 	seedFactoryDraftDB(t, db)
 	checkFactoryLanding(t, db)
+	checkFactoryRegressionLanding(t, db)
 }

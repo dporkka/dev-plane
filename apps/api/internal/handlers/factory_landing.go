@@ -10,9 +10,10 @@ import (
 )
 
 type factoryLandingPolicy struct {
-	HeadSHA string
-	Landing rp.RemoteCIPolicy
-	Gates   map[string]rp.RemoteCIPolicy
+	HeadSHA    string
+	Landing    rp.RemoteCIPolicy
+	Gates      map[string]rp.RemoteCIPolicy
+	Regression *rp.RegressionGateInput
 }
 
 // Only server wiring may supply this resolver. Resolve independently verified
@@ -32,7 +33,17 @@ func (h *Handler) verifyFactoryLanding(ctx context.Context, tx *sql.Tx, req fact
 		return "", err
 	}
 	scope.HeadSHA = policy.HeadSHA
-	if err = rp.VerifyFactoryLanding(raw, receipt, scope, row.item.RequiredGates, policy.Landing, policy.Gates); err != nil {
+	// The existing transaction-scoped authority supplies custody, not the
+	// agent's landing statement. Always evaluate freshness using server time.
+	// Without trusted custody the legacy verifier rejects the reserved gate.
+	if policy.Regression != nil {
+		regression := *policy.Regression
+		regression.Now = time.Now().UTC()
+		err = rp.VerifyFactoryLandingWithRegression(raw, receipt, scope, row.item.RequiredGates, policy.Landing, policy.Gates, regression)
+	} else {
+		err = rp.VerifyFactoryLanding(raw, receipt, scope, row.item.RequiredGates, policy.Landing, policy.Gates)
+	}
+	if err != nil {
 		return "", err
 	}
 	return scope.HeadSHA, nil
