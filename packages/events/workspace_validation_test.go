@@ -1,0 +1,93 @@
+package events
+
+import "testing"
+
+func TestWorkspaceSubjectsAreTenantScopedAndRejectNATSWildcards(t *testing.T) {
+	created, err := WorkspaceCreatedSubject("org-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created != "workspaces.org-123.created" {
+		t.Fatalf("created subject = %q", created)
+	}
+	closed, err := WorkspaceClosedSubject("org-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed != "workspaces.org-123.closed" {
+		t.Fatalf("closed subject = %q", closed)
+	}
+	agent, err := WorkspaceAgentStateSubject("org-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent != "workspaces.org-123.agent.state" {
+		t.Fatalf("agent subject = %q", agent)
+	}
+	for _, invalid := range []string{"", "org.*", "org.>", "org space", "org.1"} {
+		if _, err := WorkspaceCreatedSubject(invalid); err == nil {
+			t.Errorf("unsafe organization subject token %q accepted", invalid)
+		}
+	}
+}
+
+func TestWorkspaceEventValidation(t *testing.T) {
+	valid := WorkspaceEvent{
+		Protocol: WorkspaceEventProtocol, EventID: "evt-1", OrganizationID: "org-1",
+		WorkspaceID: "ws-1", Backend: "tmux", Action: "created",
+		OccurredAt: "2026-12-06T20:00:00Z",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid event rejected: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*WorkspaceEvent)
+	}{
+		{"wrong protocol", func(e *WorkspaceEvent) { e.Protocol = "factory.workspace.v0" }},
+		{"missing tenant", func(e *WorkspaceEvent) { e.OrganizationID = "" }},
+		{"missing workspace", func(e *WorkspaceEvent) { e.WorkspaceID = "" }},
+		{"invalid backend", func(e *WorkspaceEvent) { e.Backend = "ssh" }},
+		{"invalid action", func(e *WorkspaceEvent) { e.Action = "focused" }},
+		{"invalid time", func(e *WorkspaceEvent) { e.OccurredAt = "yesterday" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			event := valid
+			tc.mutate(&event)
+			if err := event.Validate(); err == nil {
+				t.Fatal("Validate unexpectedly succeeded")
+			}
+		})
+	}
+}
+
+func TestWorkspaceAgentEventValidationDoesNotTurnApprovalIntoAuthorization(t *testing.T) {
+	valid := WorkspaceAgentStateEvent{
+		Protocol: WorkspaceAgentProtocol, EventID: "evt-2", OrganizationID: "org-1",
+		WorkspaceID: "ws-1", AgentID: "agent-1", Sequence: 2,
+		PreviousState: "working", State: "needs_approval", OccurredAt: "2026-12-06T20:00:00Z",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid needs_approval observation rejected: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*WorkspaceAgentStateEvent)
+	}{
+		{"missing tenant", func(e *WorkspaceAgentStateEvent) { e.OrganizationID = "" }},
+		{"missing sequence", func(e *WorkspaceAgentStateEvent) { e.Sequence = 0 }},
+		{"invalid state", func(e *WorkspaceAgentStateEvent) { e.State = "approved" }},
+		{"terminal reopen", func(e *WorkspaceAgentStateEvent) { e.PreviousState = "completed"; e.State = "working" }},
+		{"invalid time", func(e *WorkspaceAgentStateEvent) { e.OccurredAt = "not-a-date" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			event := valid
+			tc.mutate(&event)
+			if err := event.Validate(); err == nil {
+				t.Fatal("Validate unexpectedly succeeded")
+			}
+		})
+	}
+}

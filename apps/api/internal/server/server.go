@@ -50,9 +50,12 @@ func New(cfg *config.Config, database *sql.DB, logger *slog.Logger) *Server {
 			logger.Warn("failed to connect to NATS, event publishing disabled", "error", err)
 		} else {
 			if err := bus.CreateStreams(); err != nil {
-				logger.Warn("failed to create NATS streams, event publishing disabled", "error", err)
+				logger.Warn("failed to create core NATS streams, event publishing disabled", "error", err)
 			} else {
 				s.eventBus = bus
+				if err := bus.CreateWorkspaceStream(); err != nil {
+					logger.Warn("workspace event stream unavailable; existing event publishing remains enabled", "error", err)
+				}
 				logger.Info("NATS event bus connected", "url", cfg.NATSURL)
 			}
 		}

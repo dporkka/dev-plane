@@ -47,6 +47,12 @@ Herdr reports existing workspace IDs and labels from its JSON CLI; creation/focu
 
 The adapters are intentionally command-level integrations, not a remote protocol or daemon. On multi-user hosts, the runner process identity and allowed working-directory roots must be enforced by the host policy layer. ET remains a transport (not a workspace manager), while pyinfra remains a provisioning tool (not a terminal multiplexer).
 
+## Event publication
+
+Workspace lifecycle and agent-state event contracts are shared with `packages/events`; canonical JSON Schemas are `packages/events/schema/workspace-event-v1.schema.json` and `packages/events/schema/workspace-agent-state-v1.schema.json`. JetStream uses the dedicated `WORKSPACES` limits-retention stream; subjects are tenant-scoped as `workspaces.<organization-id>.created`, `.closed`, and `.agent.state`. Payloads also contain the organization ID and stable event ID. This is a producer contract, not a browser feed or authorization grant. `needs_approval` must be checked against the authoritative approval service. See [`docs/workspace-event-consumers.md`](../../docs/workspace-event-consumers.md) for subscriber isolation, replay and Syntyr hosting boundaries.
+
+The CLI can publish lifecycle observations with explicit `--publish-events --organization-id=...` flags after a local operation succeeds. Publishing is best-effort and non-transactional with the local backend operation; a failed event publish does not roll back the workspace. Do not blindly retry the create/close operation when the CLI reports a publish failure.
+
 ## Test
 
 ```bash

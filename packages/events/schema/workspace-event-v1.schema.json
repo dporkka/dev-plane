@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev-plane.local/schemas/factory.workspace.v1.json",
+  "title": "Factory workspace lifecycle observation",
+  "description": "Tenant-scoped workspace lifecycle event. This is informational, not an authorization grant.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "event_id", "organization_id", "workspace_id", "backend", "action", "occurred_at"],
+  "properties": {
+    "protocol": { "const": "factory.workspace.v1" },
+    "event_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "organization_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "actor_id": { "type": "string", "maxLength": 128 },
+    "project_id": { "type": "string", "maxLength": 128 },
+    "workspace_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "backend": { "enum": ["herdr", "tmux", "zellij"] },
+    "action": { "enum": ["created", "closed"] },
+    "label": { "type": "string", "maxLength": 256 },
+    "working_directory": { "type": "string", "maxLength": 4096 },
+    "status": { "type": "string", "maxLength": 32 },
+    "occurred_at": { "type": "string", "format": "date-time" }
+  }
+}

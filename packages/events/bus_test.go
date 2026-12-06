@@ -3,9 +3,22 @@ package events
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 )
+
+func TestCoreStreamConfigsExcludeOptionalWorkspaceStream(t *testing.T) {
+	configs := coreStreamConfigs()
+	if len(configs) != 5 {
+		t.Fatalf("core stream count = %d, want 5", len(configs))
+	}
+	for _, cfg := range configs {
+		if cfg.Name == StreamWorkspaces {
+			t.Fatal("optional workspace stream was included in core bootstrap")
+		}
+	}
+}
 
 func TestDefaultStreamConfigs(t *testing.T) {
 	streams := DefaultStreamConfigs()
@@ -28,11 +41,12 @@ func TestDefaultStreamConfigs(t *testing.T) {
 	}
 
 	expectedRetention := map[string]nats.RetentionPolicy{
-		StreamTasks:    nats.WorkQueuePolicy,
-		StreamAgents:   nats.WorkQueuePolicy,
-		StreamRuns:     nats.WorkQueuePolicy,
-		StreamWebhooks: nats.WorkQueuePolicy,
-		StreamAudit:    nats.WorkQueuePolicy,
+		StreamTasks:      nats.WorkQueuePolicy,
+		StreamAgents:     nats.WorkQueuePolicy,
+		StreamRuns:       nats.WorkQueuePolicy,
+		StreamWebhooks:   nats.WorkQueuePolicy,
+		StreamAudit:      nats.WorkQueuePolicy,
+		StreamWorkspaces: nats.LimitsPolicy,
 	}
 	for stream, want := range expectedRetention {
 		cfg, ok := byName[stream]
@@ -43,13 +57,17 @@ func TestDefaultStreamConfigs(t *testing.T) {
 			t.Fatalf("stream %s retention = %v, want %v", stream, cfg.Retention, want)
 		}
 	}
+	if got := byName[StreamWorkspaces].MaxAge; got != 30*24*time.Hour {
+		t.Fatalf("workspace stream max age = %s, want 30 days", got)
+	}
 
 	expected := map[string][]string{
-		StreamTasks:    {"tasks.*"},
-		StreamAgents:   {"agents.>"},
-		StreamRuns:     {"runs.*", "review.*", "approval.*", "pr.*"},
-		StreamWebhooks: {"webhooks.*"},
-		StreamAudit:    {"audit.>"},
+		StreamTasks:      {"tasks.*"},
+		StreamAgents:     {"agents.>"},
+		StreamRuns:       {"runs.*", "review.*", "approval.*", "pr.*"},
+		StreamWebhooks:   {"webhooks.*"},
+		StreamAudit:      {"audit.>"},
+		StreamWorkspaces: {"workspaces.>"},
 	}
 	for stream, subjects := range expected {
 		cfg, ok := byName[stream]
@@ -91,6 +109,9 @@ func TestEventSubjectsAreCoveredByConfiguredStreams(t *testing.T) {
 		ApprovalApproved,
 		ApprovalRejected,
 		PRCreated,
+		"workspaces.org-1.created",
+		"workspaces.org-1.closed",
+		"workspaces.org-1.agent.state",
 	}
 
 	for _, subject := range subjects {

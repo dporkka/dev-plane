@@ -1,20 +1,23 @@
 package events
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 )
 
 // Stream names used across the system.
 const (
-	StreamTasks    = "TASKS"
-	StreamAgents   = "AGENTS"
-	StreamRuns     = "RUNS"
-	StreamWebhooks = "WEBHOOKS"
-	StreamAudit    = "AUDIT"
+	StreamTasks      = "TASKS"
+	StreamAgents     = "AGENTS"
+	StreamRuns       = "RUNS"
+	StreamWebhooks   = "WEBHOOKS"
+	StreamAudit      = "AUDIT"
+	StreamWorkspaces = "WORKSPACES"
 )
 
 // Bus wraps a NATS connection and JetStream context to provide
@@ -77,30 +80,107 @@ func DefaultStreamConfigs() []nats.StreamConfig {
 			Storage:   nats.FileStorage,
 			Retention: nats.WorkQueuePolicy,
 		},
+		{
+			Name:      StreamWorkspaces,
+			Subjects:  []string{"workspaces.>"},
+			Storage:   nats.FileStorage,
+			Retention: nats.LimitsPolicy,
+			MaxAge:    30 * 24 * time.Hour,
+		},
 	}
 }
 
-// CreateStreams idempotently creates all required JetStream streams.
-// If a stream already exists, it is skipped without error.
-func (b *Bus) CreateStreams() error {
+func coreStreamConfigs() []nats.StreamConfig {
+	var configs []nats.StreamConfig
 	for _, cfg := range DefaultStreamConfigs() {
-		_, err := b.js.AddStream(&cfg)
-		if err != nil {
-			// Stream may already exist; check for nats-specific error
-			if strings.Contains(err.Error(), "already in use") ||
-				strings.Contains(err.Error(), "stream name already in use") {
-				// Stream exists, update our local map
-				b.mu.Lock()
-				b.streams[cfg.Name] = cfg
-				b.mu.Unlock()
-				continue
-			}
-			return fmt.Errorf("create stream %q: %w", cfg.Name, err)
+		if cfg.Name != StreamWorkspaces {
+			configs = append(configs, cfg)
 		}
+	}
+	return configs
+}
 
-		b.mu.Lock()
-		b.streams[cfg.Name] = cfg
-		b.mu.Unlock()
+// CreateStreams idempotently creates the established core JetStream streams.
+// Workspace events are provisioned separately so a workspace-stream permission
+// or configuration error cannot disable task, agent, audit or webhook events.
+func (b *Bus) CreateStreams() error {
+	for _, cfg := range coreStreamConfigs() {
+		if err := b.ensureStream(cfg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CreateWorkspaceStream provisions the optional tenant-scoped workspace stream.
+// Callers should handle errors independently from CreateStreams.
+func (b *Bus) CreateWorkspaceStream() error {
+	for _, cfg := range DefaultStreamConfigs() {
+		if cfg.Name == StreamWorkspaces {
+			return b.ensureStream(cfg)
+		}
+	}
+	return fmt.Errorf("workspace stream configuration is missing")
+}
+
+func (b *Bus) ensureStream(cfg nats.StreamConfig) error {
+	_, err := b.js.AddStream(&cfg)
+	if err != nil {
+		// Stream may already exist; preserve the established idempotent behavior.
+		if strings.Contains(err.Error(), "already in use") || strings.Contains(err.Error(), "stream name already in use") {
+			b.mu.Lock()
+			b.streams[cfg.Name] = cfg
+			b.mu.Unlock()
+			return nil
+		}
+		return fmt.Errorf("create stream %q: %w", cfg.Name, err)
+	}
+	b.mu.Lock()
+	b.streams[cfg.Name] = cfg
+	b.mu.Unlock()
+	return nil
+}
+
+// PublishWorkspaceEvent validates and publishes a tenant-scoped workspace lifecycle observation.
+func (b *Bus) PublishWorkspaceEvent(event WorkspaceEvent) error {
+	if err := event.Validate(); err != nil {
+		return fmt.Errorf("validate workspace event: %w", err)
+	}
+	subject, err := WorkspaceCreatedSubject(event.OrganizationID)
+	if event.Action == "closed" {
+		subject, err = WorkspaceClosedSubject(event.OrganizationID)
+	}
+	if err != nil {
+		return fmt.Errorf("derive workspace subject: %w", err)
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("encode workspace event: %w", err)
+	}
+	_, err = b.js.Publish(subject, data, nats.MsgId(event.EventID))
+	if err != nil {
+		return fmt.Errorf("publish workspace event to %q: %w", subject, err)
+	}
+	return nil
+}
+
+// PublishWorkspaceAgentState validates and publishes an informational agent-state observation.
+// The needs_approval state is never an approval grant or authorization token.
+func (b *Bus) PublishWorkspaceAgentState(event WorkspaceAgentStateEvent) error {
+	if err := event.Validate(); err != nil {
+		return fmt.Errorf("validate workspace agent event: %w", err)
+	}
+	subject, err := WorkspaceAgentStateSubject(event.OrganizationID)
+	if err != nil {
+		return fmt.Errorf("derive workspace agent subject: %w", err)
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("encode workspace agent event: %w", err)
+	}
+	_, err = b.js.Publish(subject, data, nats.MsgId(event.EventID))
+	if err != nil {
+		return fmt.Errorf("publish workspace agent event to %q: %w", subject, err)
 	}
 	return nil
 }

@@ -198,6 +198,36 @@ func TestRunEvent_MarshalUnmarshal(t *testing.T) {
 	}
 }
 
+func TestWorkspaceEvent_MarshalUnmarshal(t *testing.T) {
+	event := WorkspaceEvent{Protocol: WorkspaceEventProtocol, EventID: "evt-1", OrganizationID: "org-1", WorkspaceID: "ws-1", Backend: "tmux", Action: "created", Label: "Build", WorkingDirectory: "/work/repo", Status: "ready", OccurredAt: "2026-12-06T20:00:00Z"}
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("marshal workspace event: %v", err)
+	}
+	var decoded WorkspaceEvent
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal workspace event: %v", err)
+	}
+	if decoded != event {
+		t.Fatalf("decoded = %#v, want %#v", decoded, event)
+	}
+}
+
+func TestWorkspaceAgentStateEvent_MarshalUnmarshal(t *testing.T) {
+	event := WorkspaceAgentStateEvent{Protocol: WorkspaceAgentProtocol, EventID: "evt-2", OrganizationID: "org-1", WorkspaceID: "ws-1", AgentID: "agent-1", Sequence: 2, PreviousState: "working", State: "needs_approval", Activity: "dependency_change", OccurredAt: "2026-12-06T20:00:00Z"}
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("marshal workspace agent event: %v", err)
+	}
+	var decoded WorkspaceAgentStateEvent
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal workspace agent event: %v", err)
+	}
+	if decoded != event {
+		t.Fatalf("decoded = %#v, want %#v", decoded, event)
+	}
+}
+
 func TestEventConstants(t *testing.T) {
 	tests := []struct {
 		got  string

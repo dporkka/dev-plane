@@ -19,6 +19,11 @@ func run(args []string) error {
 	}
 
 	switch args[0] {
+	case "workspaces":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: dev-plane workspaces <list|create|attach|close>")
+		}
+		return runWorkspaces(args[1:])
 	case "agents":
 		if len(args) < 2 || args[1] != "local" {
 			return fmt.Errorf("usage: dev-plane agents local [--json]")
@@ -81,6 +86,12 @@ func printUsage() {
 
 Usage:
   dev-plane agents local [--json]  (read-only local Herdr snapshot)
+  dev-plane workspaces list [--backend auto|herdr|tmux|zellij] [--mode interactive|headless] [--json]
+  dev-plane workspaces create --key=<key> [--label=<label>] [--cwd=<path>] [--backend=auto|herdr|tmux|zellij] [--mode=interactive|headless] [--json] [--publish-events --organization-id=<id>]
+  dev-plane workspaces attach <workspace-id> --backend=<herdr|tmux|zellij>
+  dev-plane workspaces close <workspace-id> --backend=<herdr|tmux|zellij> [--publish-events --organization-id=<id>]
+
+  Workspace lifecycle events require NATS_URL and an explicit organization ID. Publishing is optional; it occurs only after the local operation succeeds.
   dev-plane inspect [--path=<repo>] [--json]
   dev-plane login --base-url=<url>
   dev-plane tasks list --project-id=<id>
