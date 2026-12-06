@@ -81,11 +81,12 @@ func DefaultStreamConfigs() []nats.StreamConfig {
 			Retention: nats.WorkQueuePolicy,
 		},
 		{
-			Name:      StreamWorkspaces,
-			Subjects:  []string{"workspaces.>"},
-			Storage:   nats.FileStorage,
-			Retention: nats.LimitsPolicy,
-			MaxAge:    30 * 24 * time.Hour,
+			Name:       StreamWorkspaces,
+			Subjects:   []string{"workspaces.>"},
+			Storage:    nats.FileStorage,
+			Retention:  nats.LimitsPolicy,
+			MaxAge:     30 * 24 * time.Hour,
+			MaxMsgSize: MaxWorkspaceEventBytes,
 		},
 	}
 }
@@ -126,8 +127,15 @@ func (b *Bus) CreateWorkspaceStream() error {
 func (b *Bus) ensureStream(cfg nats.StreamConfig) error {
 	_, err := b.js.AddStream(&cfg)
 	if err != nil {
-		// Stream may already exist; preserve the established idempotent behavior.
+		// Preserve core stream behavior. The optional workspace stream is
+		// owned by this package, so upgrade its size/retention limits in place
+		// when an earlier version already created it.
 		if strings.Contains(err.Error(), "already in use") || strings.Contains(err.Error(), "stream name already in use") {
+			if cfg.Name == StreamWorkspaces {
+				if err := b.upgradeWorkspaceStream(cfg); err != nil {
+					return err
+				}
+			}
 			b.mu.Lock()
 			b.streams[cfg.Name] = cfg
 			b.mu.Unlock()
@@ -138,6 +146,26 @@ func (b *Bus) ensureStream(cfg nats.StreamConfig) error {
 	b.mu.Lock()
 	b.streams[cfg.Name] = cfg
 	b.mu.Unlock()
+	return nil
+}
+
+func (b *Bus) upgradeWorkspaceStream(desired nats.StreamConfig) error {
+	info, err := b.js.StreamInfo(StreamWorkspaces)
+	if err != nil {
+		return fmt.Errorf("inspect existing workspace stream: %w", err)
+	}
+	current := info.Config
+	if len(current.Subjects) != 1 || current.Subjects[0] != "workspaces.>" || current.Storage != nats.FileStorage || current.Retention != nats.LimitsPolicy {
+		return fmt.Errorf("existing WORKSPACES stream has unexpected subjects, storage or retention; refusing automatic reconfiguration")
+	}
+	updated := current
+	updated.MaxAge = desired.MaxAge
+	updated.MaxMsgSize = desired.MaxMsgSize
+	if updated.MaxAge != current.MaxAge || updated.MaxMsgSize != current.MaxMsgSize {
+		if _, err := b.js.UpdateStream(&updated); err != nil {
+			return fmt.Errorf("upgrade existing workspace stream limits: %w", err)
+		}
+	}
 	return nil
 }
 

@@ -60,6 +60,9 @@ func TestDefaultStreamConfigs(t *testing.T) {
 	if got := byName[StreamWorkspaces].MaxAge; got != 30*24*time.Hour {
 		t.Fatalf("workspace stream max age = %s, want 30 days", got)
 	}
+	if got := byName[StreamWorkspaces].MaxMsgSize; got != MaxWorkspaceEventBytes {
+		t.Fatalf("workspace stream max message size = %d, want %d", got, MaxWorkspaceEventBytes)
+	}
 
 	expected := map[string][]string{
 		StreamTasks:      {"tasks.*"},

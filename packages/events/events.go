@@ -80,6 +80,13 @@ const (
 
 // Workspace subjects carry the organization token so NATS permissions can
 // restrict each consumer before application-level tenant validation.
+func WorkspaceEventSubjectPattern(organizationID string) (string, error) {
+	if _, err := WorkspaceCreatedSubject(organizationID); err != nil {
+		return "", err
+	}
+	return "workspaces." + organizationID + ".>", nil
+}
+
 func WorkspaceCreatedSubject(organizationID string) (string, error) {
 	return workspaceSubject(organizationID, WorkspaceCreated)
 }
