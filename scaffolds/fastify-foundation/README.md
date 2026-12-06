@@ -109,3 +109,34 @@ verification, database-backed membership lifecycle, session revocation and
 browser administration still require separate implementation and qualification.
 The default app remains deny-by-default. No sample authorization tokens are
 enabled outside test fixtures.
+
+## Membership, administration and spatial modules
+
+The PostgreSQL membership adapter reads one role per tenant membership, with
+exact issuer/subject/tenant matching and bounded role permissions. The request
+runtime must receive SELECT only on membership tables. Provisioning members
+and grants belongs to a separate authorized administrative authority. A revoked
+membership is denied on the next lookup, not an atomic fence against an
+already in-flight write. The identity selector supports explicitly configured
+NuAuth, Clerk, Neon Auth and Supabase Auth verifier adapters. It does not
+implement or certify their token verification or session lifecycle.
+
+The generated admin view model derives list columns, details and typed edit
+controls from the resource definition. The offline HTML preview escapes all
+record values and does not submit edits. It is not an authenticated browser
+application or a replacement for a React/Syntyr workspace. Its inputs must
+come from the authorized resource API.
+
+The optional PostGIS point store accepts a strict two-dimensional WGS84 Point
+FeatureCollection subset (maximum 500 points). Geometry queries split crossing
+antimeridian viewports, use bound values and a GiST index, and reject results
+above the cap instead of silently truncating. Import is transactional, editing
+checks the current revision, and RLS isolates tenants. Application authorization
+is required before calling the store. Polygons, lines, radius search, MapLibre
+and persistent import receipts are not implemented. Limit JSON document bytes
+before parsing. Run the isolated PostGIS fixture only with a locally available,
+verified image ID:
+```sh
+npm run build
+FOUNDATION_POSTGIS_IMAGE=sha256:<verified-local-image-id> bash scripts/test-postgis.sh
+```
