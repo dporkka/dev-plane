@@ -11,8 +11,9 @@ import (
 const (
 	CurrentVersion = 1
 
-	GateIndependentReview = "independent_review"
-	GateHumanApproval     = "human_approval"
+	GateIndependentReview       = "independent_review"
+	GateHumanApproval           = "human_approval"
+	GateRegressionQualification = "regression_qualification"
 )
 
 type Isolation string
@@ -182,6 +183,9 @@ func (c Config) Validate() error {
 		if name == "" {
 			return errors.New("verification profile name is required")
 		}
+		if name == GateRegressionQualification {
+			return fmt.Errorf("verification profile %q is reserved for trusted qualification", name)
+		}
 		hasCommand := strings.TrimSpace(profile.Command) != ""
 		hasBrowser := profile.Browser != nil
 		if hasCommand == hasBrowser {
@@ -268,14 +272,27 @@ func (c Config) RequiredGatesForPaths(changedPaths []string) []string {
 // Call ValidateHeadWithRemoteCI with server-pinned policies when remote gates
 // are required by a separate, privileged attestation workflow.
 func (e EvidenceBundle) ValidateHead(candidateHead string) error {
-	return e.validateHead(candidateHead, nil)
+	return e.validateHead(candidateHead, nil, nil)
 }
 
 func (e EvidenceBundle) ValidateHeadWithRemoteCI(candidateHead string, policies map[string]RemoteCIPolicy) error {
-	return e.validateHead(candidateHead, policies)
+	return e.validateHead(candidateHead, policies, nil)
 }
 
-func (e EvidenceBundle) validateHead(candidateHead string, policies map[string]RemoteCIPolicy) error {
+// RegressionGateInput is supplied by trusted custody, not deserialized from
+// a candidate. The exact signed receipt remains part of the evidence bundle.
+type RegressionGateInput struct {
+	Statement []byte
+	Report    []byte
+	Policy    RegressionQualificationPolicy
+	Now       time.Time
+}
+
+func (e EvidenceBundle) ValidateHeadWithRegression(candidateHead string, policies map[string]RemoteCIPolicy, regression RegressionGateInput) error {
+	return e.validateHead(candidateHead, policies, &regression)
+}
+
+func (e EvidenceBundle) validateHead(candidateHead string, policies map[string]RemoteCIPolicy, regression *RegressionGateInput) error {
 	candidateHead = strings.TrimSpace(candidateHead)
 	if candidateHead == "" {
 		return errors.New("candidate head is required")
@@ -308,7 +325,26 @@ func (e EvidenceBundle) validateHead(candidateHead string, policies map[string]R
 			(gate.RemoteCI != nil || gate.Execution != nil || gate.Command != "") {
 			return fmt.Errorf("evidence gate %q cannot use executable evidence as approval", gate.Name)
 		}
+		if gate.Name == GateRegressionQualification {
+			if regression == nil || gate.RemoteCI == nil || gate.Execution != nil || gate.Command != "" {
+				return errors.New("regression qualification requires trusted statement and signed receipt")
+			}
+			if _, exists := policies[gate.Name]; exists {
+				return errors.New("regression qualification cannot use generic CI policy")
+			}
+			scope := regression.Policy.Scope
+			if scope.WorkItemID != e.WorkItemID || scope.BaseSHA != e.BaseSHA || scope.HeadSHA != e.HeadSHA {
+				return errors.New("regression qualification does not match evidence scope")
+			}
+			if err := VerifyRegressionQualification(regression.Statement, regression.Report, *gate.RemoteCI, regression.Policy, regression.Now); err != nil {
+				return fmt.Errorf("regression qualification: %w", err)
+			}
+			continue
+		}
 		if gate.RemoteCI != nil {
+			if gate.RemoteCI.Purpose == RegressionQualificationPurpose {
+				return errors.New("regression receipt cannot qualify a generic gate")
+			}
 			if gate.Execution != nil || gate.Command != "" {
 				return fmt.Errorf("evidence gate %q contains contradictory local and remote execution", gate.Name)
 			}
@@ -336,6 +372,9 @@ func (e EvidenceBundle) validateHead(candidateHead string, policies map[string]R
 			x.DurationMillis < 0 {
 			return fmt.Errorf("evidence gate %q has invalid execution evidence", gate.Name)
 		}
+	}
+	if regression != nil && !seen[GateRegressionQualification] {
+		return errors.New("required regression qualification missing")
 	}
 	return nil
 }
