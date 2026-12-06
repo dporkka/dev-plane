@@ -43,3 +43,21 @@ and obtain independent review before adoption. Keep holdout authorship and
 review separate from the implementation agent. The v1 adapter deliberately
 supports only sequential top-level Go tests; parallel, subtest and structured
 runner formats need their own validated adapters.
+
+### Trusted regression qualification (protocol foundation)
+
+The advisory proposal is not a verification result. The existing
+`packages/repoprotocol` signed CI receipt now supports the distinct
+`regression-qualification-v1` purpose. The trusted host supplies the expected
+repository, work item and generation, exact base/head/tree, proposal and
+holdout SHA-256 commitments, distinct authenticated implementation and
+holdout-author identities, a dedicated issuer key and exact current CI
+attempt pins. The signed canonical statement binds the report digest;
+verification rejects stale receipts and generic CI receipts.
+
+The protocol is a validation primitive, not a deployed signer, scheduler
+integration, independent reviewer, merge approval or proof of sandbox
+isolation. The trusted issuer must actually establish checkout identity,
+test source and scenario custody, independent authorship and execution.
+Never place its signing key in an implementation workspace. This change
+does not configure an issuer or turn advisory proposals into release gates.

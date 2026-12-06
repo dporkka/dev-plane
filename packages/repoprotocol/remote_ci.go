@@ -282,7 +282,7 @@ func (r RemoteCIReceipt) Verify(candidateHead string, policy RemoteCIPolicy) err
 // VerifyObservation validates any signed lifecycle state, including queued and
 // failed jobs, without ever treating it as release-eligible success.
 func (r RemoteCIReceipt) VerifyObservation(policy RemoteCIPolicy) error {
-	if r.Purpose != policy.Purpose || (r.Purpose != "" && r.Purpose != SecurityScanReceiptPurpose) {
+	if r.Purpose != policy.Purpose || (r.Purpose != "" && r.Purpose != SecurityScanReceiptPurpose && r.Purpose != RegressionQualificationPurpose) {
 		return errors.New("remote CI receipt purpose mismatch")
 	}
 	if !validateCIName(policy.Provider) || !validateCIName(policy.Repository) ||
