@@ -94,7 +94,7 @@ func TestHerdrBackendFailsClosedWhenServerUnavailable(t *testing.T) {
 
 func TestTmuxBackendCreateListFocusCloseAndAttach(t *testing.T) {
 	runner := &fakeCommandRunner{outputs: map[string][]byte{
-		"tmux list-sessions -F #{session_name}\t#{session_path}": []byte("repo-task\t/work/repo\n"),
+		"tmux list-sessions -F #{session_name}\t#{session_path}": []byte("repo-task\t/work/repo \n"),
 	}}
 	backend := NewTmuxBackend("tmux", runner)
 	if err := backend.Ready(context.Background()); err != nil {
@@ -104,7 +104,7 @@ func TestTmuxBackendCreateListFocusCloseAndAttach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if len(workspaces) != 1 || workspaces[0].ID != "repo-task" || workspaces[0].WorkingDirectory != "/work/repo" {
+	if len(workspaces) != 1 || workspaces[0].ID != "repo-task" || workspaces[0].WorkingDirectory != "/work/repo " {
 		t.Fatalf("workspaces = %#v", workspaces)
 	}
 	created, err := backend.Create(context.Background(), CreateRequest{Key: "repo-task", Label: "Repo Task", WorkingDirectory: "/work/repo", Mode: ModeHeadless})
@@ -131,7 +131,7 @@ func TestTmuxBackendCreateListFocusCloseAndAttach(t *testing.T) {
 
 func TestTmuxAndZellijTreatMissingServerAsEmptySessionList(t *testing.T) {
 	tmuxRunner := &fakeCommandRunner{errs: map[string]error{
-		"tmux list-sessions -F #{session_name}\\t#{session_path}": errors.New("tmux list-sessions: exit status 1: error connecting to /tmp/tmux-1000/default (No such file or directory)"),
+		"tmux list-sessions -F #{session_name}\t#{session_path}": errors.New("tmux list-sessions: exit status 1: error connecting to /tmp/tmux-1000/default (No such file or directory)"),
 	}}
 	workspaces, err := NewTmuxBackend("tmux", tmuxRunner).List(context.Background())
 	if err != nil || len(workspaces) != 0 {
@@ -139,7 +139,7 @@ func TestTmuxAndZellijTreatMissingServerAsEmptySessionList(t *testing.T) {
 	}
 
 	zellijRunner := &fakeCommandRunner{errs: map[string]error{
-		"zellij list-sessions --short": errors.New("zellij list-sessions: exit status 1: No active zellij sessions found."),
+		"zellij list-sessions --no-formatting": errors.New("zellij list-sessions: exit status 1: no active zellij sessions found"),
 	}}
 	workspaces, err = NewZellijBackend("zellij", zellijRunner).List(context.Background())
 	if err != nil || len(workspaces) != 0 {
@@ -149,7 +149,7 @@ func TestTmuxAndZellijTreatMissingServerAsEmptySessionList(t *testing.T) {
 
 func TestZellijBackendCreatesDetachedAndReturnsLocalAttachCommand(t *testing.T) {
 	runner := &fakeCommandRunner{outputs: map[string][]byte{
-		"zellij list-sessions --short": []byte(""),
+		"zellij list-sessions --no-formatting": []byte(""),
 	}}
 	backend := NewZellijBackend("zellij", runner)
 	if err := backend.Ready(context.Background()); err != nil {
@@ -177,6 +177,47 @@ func TestZellijBackendCreatesDetachedAndReturnsLocalAttachCommand(t *testing.T) 
 	}
 	if err := backend.Close(context.Background(), "review-ui"); err != nil {
 		t.Fatalf("Close() error = %v", err)
+	}
+}
+
+func TestTmuxRejectsDotKeysBeforeCreateBecauseTmuxNormalizesThem(t *testing.T) {
+	runner := &fakeCommandRunner{}
+	backend := NewTmuxBackend("tmux", runner)
+	_, err := backend.Create(context.Background(), CreateRequest{Key: "repo.task", Label: "Repo Task", WorkingDirectory: "/work/repo", Mode: ModeHeadless})
+	if err == nil || !strings.Contains(err.Error(), "must not contain dots") {
+		t.Fatalf("Create error = %v", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("tmux was called for rejected key: %#v", runner.calls)
+	}
+}
+
+func TestZellijListPreservesExitedSessionState(t *testing.T) {
+	runner := &fakeCommandRunner{outputs: map[string][]byte{
+		"zellij list-sessions --no-formatting": []byte("active-session [Created 2m ago]\nold-session (EXITED - 2h ago)\n"),
+	}}
+	got, err := NewZellijBackend("zellij", runner).List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("sessions = %#v", got)
+	}
+	if got[0].ID != "active-session" || got[0].Status != WorkspaceActive {
+		t.Fatalf("active = %#v", got[0])
+	}
+	if got[1].ID != "old-session" || got[1].Status != WorkspaceClosed {
+		t.Fatalf("exited = %#v", got[1])
+	}
+}
+
+func TestZellijFocusPlacesSessionBeforeAction(t *testing.T) {
+	runner := &fakeCommandRunner{}
+	if err := NewZellijBackend("zellij", runner).Focus(context.Background(), "review-ui"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := runner.calls[0].args, []string{"--session", "review-ui", "action", "go-to-tab", "1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("args = %#v, want %#v", got, want)
 	}
 }
 

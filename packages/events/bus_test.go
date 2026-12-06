@@ -20,6 +20,36 @@ func TestCoreStreamConfigsExcludeOptionalWorkspaceStream(t *testing.T) {
 	}
 }
 
+func TestWorkspaceStreamConfigMatchIsStrict(t *testing.T) {
+	var required nats.StreamConfig
+	for _, cfg := range DefaultStreamConfigs() {
+		if cfg.Name == StreamWorkspaces {
+			required = cfg
+			break
+		}
+	}
+	if required.Name == "" {
+		t.Fatal("workspace stream config missing")
+	}
+	if !workspaceStreamConfigMatches(required, required) {
+		t.Fatal("identical workspace stream config rejected")
+	}
+	mutations := []func(*nats.StreamConfig){
+		func(c *nats.StreamConfig) { c.Retention = nats.WorkQueuePolicy },
+		func(c *nats.StreamConfig) { c.Storage = nats.MemoryStorage },
+		func(c *nats.StreamConfig) { c.MaxAge++ },
+		func(c *nats.StreamConfig) { c.MaxMsgSize = 1024 },
+		func(c *nats.StreamConfig) { c.Subjects = []string{"workspaces.*"} },
+	}
+	for i, mutate := range mutations {
+		got := required
+		mutate(&got)
+		if workspaceStreamConfigMatches(got, required) {
+			t.Errorf("mismatched config %d accepted", i)
+		}
+	}
+}
+
 func TestDefaultStreamConfigs(t *testing.T) {
 	streams := DefaultStreamConfigs()
 
@@ -59,6 +89,9 @@ func TestDefaultStreamConfigs(t *testing.T) {
 	}
 	if got := byName[StreamWorkspaces].MaxAge; got != 30*24*time.Hour {
 		t.Fatalf("workspace stream max age = %s, want 30 days", got)
+	}
+	if got := byName[StreamWorkspaces].MaxMsgSize; got != 32*1024 {
+		t.Fatalf("workspace stream max message size = %d, want 32768", got)
 	}
 
 	expected := map[string][]string{

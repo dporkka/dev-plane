@@ -8,6 +8,7 @@ Dev Plane's existing NATS JetStream bus owns workspace observations. API startup
 - file storage
 - limits retention (independent subscribers do not consume one another's messages)
 - maximum age of 30 days
+- maximum message size of 32 KiB (oversized lifecycle and agent-state events are rejected at JetStream ingress)
 
 Typed publishers and JSON Schemas live in `packages/events`: `schema/workspace-event-v1.schema.json` and `schema/workspace-agent-state-v1.schema.json`. Workspace lifecycle messages use `factory.workspace.v1`; agent-state messages use `factory.agent.v1`.
 

@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -81,11 +82,12 @@ func DefaultStreamConfigs() []nats.StreamConfig {
 			Retention: nats.WorkQueuePolicy,
 		},
 		{
-			Name:      StreamWorkspaces,
-			Subjects:  []string{"workspaces.>"},
-			Storage:   nats.FileStorage,
-			Retention: nats.LimitsPolicy,
-			MaxAge:    30 * 24 * time.Hour,
+			Name:       StreamWorkspaces,
+			Subjects:   []string{"workspaces.>"},
+			Storage:    nats.FileStorage,
+			Retention:  nats.LimitsPolicy,
+			MaxAge:     30 * 24 * time.Hour,
+			MaxMsgSize: 32 * 1024,
 		},
 	}
 }
@@ -117,10 +119,39 @@ func (b *Bus) CreateStreams() error {
 func (b *Bus) CreateWorkspaceStream() error {
 	for _, cfg := range DefaultStreamConfigs() {
 		if cfg.Name == StreamWorkspaces {
-			return b.ensureStream(cfg)
+			return b.ensureWorkspaceStream(cfg)
 		}
 	}
 	return fmt.Errorf("workspace stream configuration is missing")
+}
+
+// ensureWorkspaceStream is strict about existing configuration. Unlike the
+// legacy core-stream helper, a mismatched WORKSPACES stream is not equivalent
+// to success because consumers rely on limits retention and a bounded payload.
+func (b *Bus) ensureWorkspaceStream(cfg nats.StreamConfig) error {
+	_, err := b.js.AddStream(&cfg)
+	if err != nil {
+		if !strings.Contains(err.Error(), "already in use") && !strings.Contains(err.Error(), "stream name already in use") {
+			return fmt.Errorf("create stream %q: %w", cfg.Name, err)
+		}
+		existing, infoErr := b.js.StreamInfo(cfg.Name)
+		if infoErr != nil {
+			return fmt.Errorf("inspect existing workspace stream %q: %w", cfg.Name, infoErr)
+		}
+		if !workspaceStreamConfigMatches(existing.Config, cfg) {
+			return fmt.Errorf("existing workspace stream %q does not match required limits-retention configuration", cfg.Name)
+		}
+	}
+	b.mu.Lock()
+	b.streams[cfg.Name] = cfg
+	b.mu.Unlock()
+	return nil
+}
+
+func workspaceStreamConfigMatches(got, want nats.StreamConfig) bool {
+	return got.Name == want.Name && slices.Equal(got.Subjects, want.Subjects) &&
+		got.Storage == want.Storage && got.Retention == want.Retention &&
+		got.MaxAge == want.MaxAge && got.MaxMsgSize == want.MaxMsgSize
 }
 
 func (b *Bus) ensureStream(cfg nats.StreamConfig) error {

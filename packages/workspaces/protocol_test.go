@@ -3,6 +3,7 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,7 +48,10 @@ func TestAgentEventValidationAndTransition(t *testing.T) {
 }
 
 func TestAgentEventRejectsInvalidAndIncompletePayload(t *testing.T) {
-	base := AgentEvent{Protocol: ProtocolAgentEventV1, EventID: "evt-1", WorkspaceID: "ws-1", AgentID: "agent-1", Sequence: 1, State: AgentStateWorking, OccurredAt: time.Now().UTC()}
+	base := AgentEvent{Protocol: ProtocolAgentEventV1, EventID: "evt-1", WorkspaceID: "ws-1", AgentID: "agent-1", Sequence: 1, State: AgentStateStarting, OccurredAt: time.Now().UTC()}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("baseline event must be valid: %v", err)
+	}
 	tests := []struct {
 		name   string
 		mutate func(*AgentEvent)
@@ -174,6 +178,22 @@ func TestCreateRequestValidation(t *testing.T) {
 				t.Fatal("Validate() unexpectedly succeeded")
 			}
 		})
+	}
+}
+
+func TestAgentEventRejectsSchemaLengthOverflow(t *testing.T) {
+	base := AgentEvent{Protocol: ProtocolAgentEventV1, EventID: "evt-1", WorkspaceID: "ws-1", AgentID: "agent-1", Sequence: 1, State: AgentStateStarting, OccurredAt: time.Now().UTC()}
+	for _, mutate := range []func(*AgentEvent){
+		func(e *AgentEvent) { e.EventID = strings.Repeat("é", 129) },
+		func(e *AgentEvent) { e.WorkspaceID = strings.Repeat("w", 129) },
+		func(e *AgentEvent) { e.AgentID = strings.Repeat("a", 129) },
+		func(e *AgentEvent) { e.Activity = strings.Repeat("x", 129) },
+	} {
+		event := base
+		mutate(&event)
+		if err := event.Validate(); err == nil {
+			t.Fatal("overlong schema field unexpectedly accepted")
+		}
 	}
 }
 

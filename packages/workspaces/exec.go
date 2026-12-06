@@ -115,10 +115,10 @@ func (b *HerdrBackend) Ready(ctx context.Context) error {
 		Running bool `json:"running"`
 	}
 	if err := json.Unmarshal(output, &status); err != nil {
-		return fmt.Errorf("decode Herdr server status: %w", err)
+		return fmt.Errorf("decode herdr server status: %w", err)
 	}
 	if !status.Running {
-		return errors.New("Herdr server is not running")
+		return errors.New("herdr server is not running")
 	}
 	return nil
 }
@@ -154,7 +154,7 @@ func (b *HerdrBackend) List(ctx context.Context) ([]Workspace, error) {
 	workspaces := make([]Workspace, 0, len(response.Result.Workspaces))
 	for _, item := range response.Result.Workspaces {
 		if err := validateWorkspaceID(item.ID); err != nil {
-			return nil, fmt.Errorf("Herdr returned unsafe workspace ID: %w", err)
+			return nil, fmt.Errorf("herdr returned unsafe workspace ID: %w", err)
 		}
 		// A listed Herdr workspace is an extant session; focus is not modeled as
 		// liveness and must not make unfocused workspaces appear inactive.
@@ -172,7 +172,7 @@ func (b *HerdrBackend) Create(ctx context.Context, request CreateRequest) (Works
 		return Workspace{}, err
 	}
 	if request.Mode != ModeInteractive {
-		return Workspace{}, errors.New("Herdr backend does not advertise headless workspace capability")
+		return Workspace{}, errors.New("herdr backend does not advertise headless workspace capability")
 	}
 	args := []string{"workspace", "create", "--cwd", request.WorkingDirectory, "--label", request.Label, "--focus"}
 	output, err := b.run(ctx, "", args...)
@@ -185,10 +185,10 @@ func (b *HerdrBackend) Create(ctx context.Context, request CreateRequest) (Works
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(output, &response); err != nil {
-		return Workspace{}, fmt.Errorf("decode Herdr create response: %w", err)
+		return Workspace{}, fmt.Errorf("decode herdr create response: %w", err)
 	}
 	if err := validateWorkspaceID(response.Result.ID); err != nil {
-		return Workspace{}, fmt.Errorf("Herdr returned unsafe workspace ID: %w", err)
+		return Workspace{}, fmt.Errorf("herdr returned unsafe workspace ID: %w", err)
 	}
 	now := time.Now().UTC()
 	return Workspace{ID: response.Result.ID, Backend: BackendHerdr, Key: request.Key,
@@ -223,7 +223,7 @@ func (b *TmuxBackend) List(ctx context.Context) ([]Workspace, error) {
 	}
 	now := time.Now().UTC()
 	var workspaces []Workspace
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+	for _, line := range strings.Split(strings.TrimRight(string(output), "\r\n"), "\n") {
 		if line == "" {
 			continue
 		}
@@ -242,6 +242,9 @@ func (b *TmuxBackend) List(ctx context.Context) ([]Workspace, error) {
 func (b *TmuxBackend) Create(ctx context.Context, request CreateRequest) (Workspace, error) {
 	if err := request.Validate(); err != nil {
 		return Workspace{}, err
+	}
+	if strings.Contains(request.Key, ".") {
+		return Workspace{}, errors.New("tmux workspace key must not contain dots because tmux normalizes session names")
 	}
 	_, err := b.run(ctx, "", "new-session", "-d", "-s", request.Key, "-c", request.WorkingDirectory)
 	if err != nil {
@@ -270,7 +273,7 @@ func (b *TmuxBackend) Close(ctx context.Context, id string) error {
 }
 
 func (b *ZellijBackend) List(ctx context.Context) ([]Workspace, error) {
-	output, err := b.run(ctx, "", "list-sessions", "--short")
+	output, err := b.run(ctx, "", "list-sessions", "--no-formatting")
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "no active zellij sessions found") {
 			return []Workspace{}, nil
@@ -279,16 +282,25 @@ func (b *ZellijBackend) List(ctx context.Context) ([]Workspace, error) {
 	}
 	now := time.Now().UTC()
 	var workspaces []Workspace
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		id := strings.TrimSpace(line)
-		if id == "" || strings.Contains(strings.ToLower(id), "no active zellij sessions") {
+	for _, line := range strings.Split(strings.TrimRight(string(output), "\r\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.Contains(strings.ToLower(line), "no active zellij sessions") {
 			continue
 		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		id := fields[0]
 		if err := validateWorkspaceID(id); err != nil {
-			return nil, fmt.Errorf("Zellij returned unsafe session name: %w", err)
+			return nil, fmt.Errorf("zellij returned unsafe session name: %w", err)
+		}
+		status := WorkspaceActive
+		if strings.Contains(strings.ToUpper(line), "(EXITED") {
+			status = WorkspaceClosed
 		}
 		workspaces = append(workspaces, Workspace{ID: id, Backend: BackendZellij, Key: id,
-			Label: id, Status: WorkspaceActive, UpdatedAt: now})
+			Label: id, Status: status, UpdatedAt: now})
 	}
 	return workspaces, nil
 }
@@ -310,7 +322,7 @@ func (b *ZellijBackend) Focus(ctx context.Context, id string) error {
 	}
 	// A daemon cannot switch the foreground terminal on another client. Focus the
 	// session's first tab; a local client receives AttachCommand to attach to it.
-	_, err := b.run(ctx, "", "action", "--session", id, "go-to-tab", "1")
+	_, err := b.run(ctx, "", "--session", id, "action", "go-to-tab", "1")
 	return err
 }
 func (b *ZellijBackend) Close(ctx context.Context, id string) error {

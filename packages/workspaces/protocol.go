@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+	"unicode/utf8"
 )
 
 const ProtocolAgentEventV1 = "factory.agent.v1"
@@ -78,7 +79,7 @@ const (
 	AgentStateNeedsApproval AgentState = "needs_approval"
 	AgentStateCompleted     AgentState = "completed"
 	AgentStateFailed        AgentState = "failed"
-	AgentStateCancelled     AgentState = "cancelled"
+	AgentStateCancelled     AgentState = "cancelled" //nolint:misspell // Stable serialized agent state; changing the spelling breaks the wire contract.
 )
 
 // AgentEvent is an observation, never an authorization grant. Consumers must
@@ -122,6 +123,9 @@ func (e AgentEvent) Validate() error {
 	}
 	if e.EventID == "" || e.WorkspaceID == "" || e.AgentID == "" {
 		return errors.New("event ID, workspace ID, and agent ID are required")
+	}
+	if utf8.RuneCountInString(e.EventID) > 128 || utf8.RuneCountInString(e.WorkspaceID) > 128 || utf8.RuneCountInString(e.AgentID) > 128 || utf8.RuneCountInString(e.Activity) > 128 {
+		return errors.New("agent event string field exceeds the 128-character schema limit")
 	}
 	if e.Sequence == 0 {
 		return errors.New("event sequence must be greater than zero")

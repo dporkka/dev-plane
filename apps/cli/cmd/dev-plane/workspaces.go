@@ -20,7 +20,38 @@ import (
 )
 
 func runWorkspaces(args []string) error {
+	if requestsWorkspaceEventPublication(args) && strings.TrimSpace(os.Getenv("NATS_URL")) == "" {
+		return errors.New("nats URL is required with --publish-events")
+	}
 	return runWorkspacesWithHooks(args, nil, os.Stdout, execLocalAttach, publishNATSWorkspaceEvent)
+}
+
+func requestsWorkspaceEventPublication(args []string) bool {
+	for _, arg := range args {
+		if arg == "--publish-events" || strings.HasPrefix(arg, "--publish-events=") {
+			return true
+		}
+	}
+	return false
+}
+
+func validateWorkspaceEventTenant(organizationID string, action string) error {
+	if strings.TrimSpace(organizationID) == "" {
+		return errors.New("--organization-id is required with --publish-events")
+	}
+	var err error
+	switch action {
+	case "created":
+		_, err = events.WorkspaceCreatedSubject(organizationID)
+	case "closed":
+		_, err = events.WorkspaceClosedSubject(organizationID)
+	default:
+		return fmt.Errorf("unsupported workspace event action %q", action)
+	}
+	if err != nil {
+		return fmt.Errorf("invalid --organization-id: %w", err)
+	}
+	return nil
 }
 
 type localAttachFunc func(argv []string) error
@@ -29,14 +60,21 @@ type workspaceEventPublisher func(events.WorkspaceEvent) error
 func publishNATSWorkspaceEvent(event events.WorkspaceEvent) error {
 	url := strings.TrimSpace(os.Getenv("NATS_URL"))
 	if url == "" {
-		return errors.New("NATS_URL is required when --publish-events is selected")
+		return errors.New("nats URL is required when --publish-events is selected")
 	}
 	bus, err := events.New(url)
 	if err != nil {
 		return fmt.Errorf("connect to workspace event bus: %w", err)
 	}
-	defer bus.Close()
-	return bus.PublishWorkspaceEvent(event)
+	publishErr := bus.PublishWorkspaceEvent(event)
+	closeErr := bus.Close()
+	if publishErr != nil {
+		return publishErr
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close workspace event bus after publish: %w", closeErr)
+	}
+	return nil
 }
 
 func newWorkspaceEventID() (string, error) {
@@ -123,9 +161,13 @@ func runWorkspacesWithHooks(args []string, registry *workspaces.Registry, out io
 			encoder.SetIndent("", "  ")
 			return encoder.Encode(items)
 		}
-		fmt.Fprintf(out, "ID\tBACKEND\tSTATUS\tLABEL\tWORKING DIRECTORY\n")
+		if _, err := fmt.Fprintf(out, "ID\tBACKEND\tSTATUS\tLABEL\tWORKING DIRECTORY\n"); err != nil {
+			return fmt.Errorf("write workspace list header: %w", err)
+		}
 		for _, item := range items {
-			fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Backend, item.Status, item.Label, item.WorkingDirectory)
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Backend, item.Status, item.Label, item.WorkingDirectory); err != nil {
+				return fmt.Errorf("write workspace %s row: %w", item.ID, err)
+			}
 		}
 		return nil
 
@@ -163,8 +205,13 @@ func runWorkspacesWithHooks(args []string, registry *workspaces.Registry, out io
 		if displayLabel == "" {
 			displayLabel = *key
 		}
-		if *publishEvents && strings.TrimSpace(*organizationID) == "" {
-			return errors.New("--organization-id is required with --publish-events")
+		if *publishEvents {
+			if publish == nil {
+				return errors.New("workspace event publishing is not configured")
+			}
+			if err := validateWorkspaceEventTenant(*organizationID, "created"); err != nil {
+				return err
+			}
 		}
 		request := workspaces.CreateRequest{
 			Key: *key, Label: displayLabel, WorkingDirectory: absolute,
@@ -190,9 +237,14 @@ func runWorkspacesWithHooks(args []string, registry *workspaces.Registry, out io
 		if *jsonOutput {
 			encoder := json.NewEncoder(out)
 			encoder.SetIndent("", "  ")
-			return encoder.Encode(created)
+			if err := encoder.Encode(created); err != nil {
+				return fmt.Errorf("workspace %s was created, but JSON output failed (do not retry create blindly): %w", created.ID, err)
+			}
+			return nil
 		}
-		fmt.Fprintf(out, "Created %s workspace %s (%s) at %s\n", created.Backend, created.Label, created.ID, created.WorkingDirectory)
+		if _, err := fmt.Fprintf(out, "Created %s workspace %s (%s) at %s\n", created.Backend, created.Label, created.ID, created.WorkingDirectory); err != nil {
+			return fmt.Errorf("workspace %s was created, but output failed (do not retry create blindly): %w", created.ID, err)
+		}
 		return nil
 
 	case "attach", "close":
@@ -212,8 +264,13 @@ func runWorkspacesWithHooks(args []string, registry *workspaces.Registry, out io
 		if *backendName == "auto" {
 			return errors.New("attach and close require an explicit backend")
 		}
-		if action == "close" && *publishEvents && strings.TrimSpace(*organizationID) == "" {
-			return errors.New("--organization-id is required with --publish-events")
+		if action == "close" && *publishEvents {
+			if publish == nil {
+				return errors.New("workspace event publishing is not configured")
+			}
+			if err := validateWorkspaceEventTenant(*organizationID, "closed"); err != nil {
+				return err
+			}
 		}
 		mode := workspaces.ModeInteractive
 		if *backendName == "tmux" {
@@ -242,12 +299,14 @@ func runWorkspacesWithHooks(args []string, registry *workspaces.Registry, out io
 				return fmt.Errorf("close %s workspace: %w", backend.Kind(), err)
 			}
 			if *publishEvents {
-				closed := workspaces.Workspace{ID: id, Backend: backend.Kind(), Label: id, Status: workspaces.WorkspaceClosed}
+				closed := workspaces.Workspace{ID: id, Backend: backend.Kind(), Status: workspaces.WorkspaceClosed}
 				if err := emitWorkspaceLifecycle(publish, *organizationID, *actorID, closed, "closed"); err != nil {
 					return fmt.Errorf("workspace %s was closed, but its lifecycle event was not published: %w", id, err)
 				}
 			}
-			fmt.Fprintf(out, "Closed %s workspace %s\n", backend.Kind(), id)
+			if _, err := fmt.Fprintf(out, "Closed %s workspace %s\n", backend.Kind(), id); err != nil {
+				return fmt.Errorf("workspace %s was closed, but output failed (do not retry close blindly): %w", id, err)
+			}
 			return nil
 		}
 	}
