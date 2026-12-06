@@ -20,14 +20,17 @@ require (
 	github.com/ai-dev-control-plane/runtimes v0.0.0
 	github.com/ai-dev-control-plane/scheduler v0.0.0
 	github.com/google/uuid v1.6.0
+	github.com/lib/pq v1.12.3
 	github.com/mattn/go-sqlite3 v1.14.47
 	github.com/nats-io/nats.go v1.52.0
 )
 
 require (
+	github.com/ai-dev-control-plane/agent-runtime v0.0.0 // indirect
+	github.com/ai-dev-control-plane/execution v0.0.0 // indirect
+	github.com/ai-dev-control-plane/repoprotocol v0.0.0 // indirect
 	github.com/ai-dev-control-plane/securityscan v0.0.0 // indirect
 	github.com/klauspost/compress v1.18.7 // indirect
-	github.com/lib/pq v1.12.3 // indirect
 	github.com/mfridman/interpolate v0.0.2 // indirect
 	github.com/nats-io/nkeys v0.4.16 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
@@ -38,6 +41,7 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.21.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
 replace (
@@ -55,3 +59,11 @@ replace (
 	github.com/ai-dev-control-plane/scheduler => ../../packages/scheduler
 	github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan
 )
+
+replace github.com/ai-dev-control-plane/agent-runtime => ../../packages/agent-runtime
+
+replace github.com/ai-dev-control-plane/execution => ../../packages/execution
+
+replace github.com/ai-dev-control-plane/repo-intel => ../../packages/repo-intel
+
+replace github.com/ai-dev-control-plane/repoprotocol => ../../packages/repoprotocol
