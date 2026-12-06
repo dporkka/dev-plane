@@ -137,3 +137,24 @@ The existing trusted installer/controller must independently verify artifacts,
 health, recovery compatibility and freshness, and atomically compare and
 persist state before any boot change. Native interruption and power-loss
 qualification of that installer remains outstanding.
+
+### Disposable installer contract fixture (Linux test code only)
+
+The installer fixture invokes the existing generation planner under an
+exclusive file lock, with a signed synthetic receipt bound to a random
+fixture identity, candidate, action, revision and version. The fixture
+uses a strictly increasing confirmed-version policy; it verifies the
+pending version and never accepts the planner's output as execution authority.
+The receipt signature is checked against an ephemeral test public key, not a
+production signer. State is written to a private temporary file, synced,
+atomically renamed and followed by directory sync.
+
+Tests cover tampering, forged signatures, cross-fixture replay, stale revisions,
+downgrade rejection, simultaneous stage requests and actual child-process
+termination before and after rename. Recovery reads the old or new complete
+state and exercises rollback or replay rejection respectively. This proves
+process interruption behavior on the tested filesystem, not power-loss
+durability, signed image verification, trusted health measurement, privileged
+boot selection or production installer authority. The fixture is compiled
+only into Linux test binaries. No persistent host state outside private
+test directories is changed.
