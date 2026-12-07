@@ -1,6 +1,7 @@
 package events
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -109,6 +110,14 @@ func (b *Bus) CreateStreams() error {
 func (b *Bus) Publish(subject string, data []byte) error {
 	_, err := b.js.Publish(subject, data)
 	if err != nil {
+		return fmt.Errorf("publish to %q: %w", subject, err)
+	}
+	return nil
+}
+
+// PublishContext carries only W3C trace context; event payloads are unchanged.
+func (b *Bus) PublishContext(ctx context.Context, subject string, data []byte) error {
+	if _, err := b.js.PublishMsg(newTracedMessage(ctx, subject, data)); err != nil {
 		return fmt.Errorf("publish to %q: %w", subject, err)
 	}
 	return nil

@@ -447,7 +447,9 @@ func (h *RunHandler) HandleReviewCompleted(msg *nats.Msg) error {
 
 // HandleRunTriggered processes runs.triggered events by executing the queued
 // agent run through the configured executor.
-func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
+func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) (runErr error) {
+	parent, span := events.StartConsumer(context.Background(), msg, "devplane.run.consume")
+	defer func() { events.EndStage(span, runErr) }()
 	var event events.RunEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
 		return fmt.Errorf("unmarshal run triggered event: %w", err)
@@ -460,10 +462,12 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 	}
 
 	h.logger.Info("executing triggered run", "run_id", event.RunID, "task_id", event.TaskID)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
 	if h.admission != nil {
-		decision, err := h.admission.AdmitRun(ctx, event.RunID, event.TaskID)
+		admitCtx, admitSpan := events.StartStage(ctx, "devplane.run.admit")
+		decision, err := h.admission.AdmitRun(admitCtx, event.RunID, event.TaskID)
+		events.EndStage(admitSpan, err)
 		if err != nil {
 			return fmt.Errorf("admit run %s: %w", event.RunID, err)
 		}
@@ -487,13 +491,15 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 		}
 	}
 	var err error
+	execCtx, execSpan := events.StartStage(ctx, "devplane.run.execute")
 	if h.lease != nil {
-		err = h.lease.Execute(ctx, event.RunID, func(execCtx context.Context) error {
+		err = h.lease.Execute(execCtx, event.RunID, func(execCtx context.Context) error {
 			return h.executor.ExecuteRun(execCtx, event.RunID)
 		})
 	} else {
-		err = h.executor.ExecuteRun(ctx, event.RunID)
+		err = h.executor.ExecuteRun(execCtx, event.RunID)
 	}
+	events.EndStage(execSpan, err)
 	// An execution lease owned by another worker cannot be released by this
 	// subscriber, even when scheduler admission was otherwise allowed.
 	if errors.Is(err, ErrRunLeaseUnavailable) {

@@ -459,7 +459,7 @@ func (h *Handler) ApproveSpec(w http.ResponseWriter, r *http.Request) {
 			Status: "approved",
 			Data:   mustRawMessage(eventData),
 		})
-		if pubErr := h.eventBus.Publish(events.TaskApproved, data); pubErr != nil {
+		if pubErr := events.PublishWithContext(ctx, h.eventBus, events.TaskApproved, data); pubErr != nil {
 			h.logger.Warn("failed to publish task approved event", "task_id", id, "error", pubErr)
 		}
 	}

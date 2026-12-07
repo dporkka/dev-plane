@@ -66,6 +66,19 @@ func runWorker() int {
 	)
 	flag.Parse()
 
+	if os.Getenv("DEV_PLANE_WORKER_TRACING") == "1" {
+		shutdown, err := setupWorkerTracing(os.Stdout)
+		if err != nil {
+			logger.Error("worker tracing unavailable")
+		} else {
+			defer func() {
+				if err := shutdown(); err != nil {
+					logger.Warn("worker tracing shutdown did not complete")
+				}
+			}()
+		}
+	}
+
 	if *dbURL == "" {
 		*dbURL = "file:/tmp/ai-dev-control-plane.db"
 		logger.Warn("no database URL provided, using default SQLite", "path", *dbURL)
