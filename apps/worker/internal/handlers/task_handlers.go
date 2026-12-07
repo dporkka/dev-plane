@@ -76,7 +76,9 @@ func (h *TaskHandler) HandleTaskCreated(msg *nats.Msg) error {
 // HandleTaskApproved processes tasks.approved events.
 // 1. Create workspace for the task
 // 2. Start agent run in the workspace
-func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
+func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) (runErr error) {
+	ctx, span := events.StartConsumer(context.Background(), msg, "devplane.task.approved.consume")
+	defer func() { events.EndStage(span, runErr) }()
 	var event events.TaskEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
 		return fmt.Errorf("unmarshal task event: %w", err)
@@ -84,7 +86,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 
 	h.logger.Info("handling task approved", "task_id", event.TaskID)
 
-	if resumed, err := h.publishExistingQueuedRun(context.Background(), event.TaskID); err != nil {
+	if resumed, err := h.publishExistingQueuedRun(ctx, event.TaskID); err != nil {
 		return err
 	} else if resumed {
 		return ackMessage(msg)
@@ -117,7 +119,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	}
 
 	now := time.Now().UTC()
-	claimed, err := h.claimApprovedTaskForInitialRun(context.Background(), task.ID, now)
+	claimed, err := h.claimApprovedTaskForInitialRun(ctx, task.ID, now)
 	if err != nil {
 		return err
 	}
@@ -128,7 +130,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	releaseClaim := true
 	defer func() {
 		if releaseClaim {
-			if releaseErr := h.releaseInitialRunClaim(context.Background(), task.ID); releaseErr != nil {
+			if releaseErr := h.releaseInitialRunClaim(ctx, task.ID); releaseErr != nil {
 				h.logger.Error("failed to release initial run claim", "task_id", task.ID, "error", releaseErr)
 			}
 		}
@@ -136,7 +138,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 
 	// Create workspace only after winning the atomic initial-run claim.
 	workspaceID := uuid.New().String()
-	workspace, err := h.provisionWorkspace(context.Background(), approvedTask{
+	workspace, err := h.provisionWorkspace(ctx, approvedTask{
 		ID:            task.ID,
 		RepositoryID:  task.RepositoryID,
 		TargetBranch:  task.TargetBranch,
@@ -148,9 +150,9 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		return fmt.Errorf("provision workspace runtime: %w", err)
 	}
 
-	tx, err := h.db.BeginTx(context.Background(), nil)
+	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("begin initial run transaction: %w", err)
 	}
 	txCommitted := false
@@ -173,7 +175,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		now,
 	)
 	if err != nil {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("create workspace: %w", err)
 	}
 
@@ -183,16 +185,16 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		WHERE id = $3 AND status = 'running' AND workspace_id IS NULL AND deleted_at IS NULL
 	`, workspaceID, now, task.ID)
 	if err != nil {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("attach workspace to claimed task: %w", err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("check workspace attachment: %w", err)
 	}
 	if rows != 1 {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("claimed task %s changed before workspace attachment", task.ID)
 	}
 
@@ -205,11 +207,11 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		) VALUES ($1, $2, $3, 'implementer', 'gpt-4o', 'openai', 'queued', 0.0, $4, $5, $5)
 	`, runID, task.ID, workspaceID, runMetadata, now)
 	if err != nil {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("create agent run: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		h.cleanupProvisionedWorkspace(ctx, workspace)
 		return fmt.Errorf("commit initial run transaction: %w", err)
 	}
 	txCommitted = true
@@ -224,7 +226,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		"runtime_session_id", workspace.RuntimeSessionID,
 	)
 
-	if err := h.publishRunTriggered(context.Background(), runID, task.ID, "task_approved"); err != nil {
+	if err := h.publishRunTriggered(ctx, runID, task.ID, "task_approved"); err != nil {
 		return err
 	}
 
@@ -422,7 +424,6 @@ func isInitialQueuedRunMetadata(raw string) (bool, error) {
 }
 
 func (h *TaskHandler) publishRunTriggered(ctx context.Context, runID, taskID, action string) error {
-	_ = ctx
 	if h.eventBus == nil {
 		return nil
 	}
@@ -433,7 +434,7 @@ func (h *TaskHandler) publishRunTriggered(ctx context.Context, runID, taskID, ac
 		"action":  action,
 	}
 	data, _ := json.Marshal(payload)
-	if err := h.eventBus.Publish(events.RunTriggered, data); err != nil {
+	if err := events.PublishWithContext(ctx, h.eventBus, events.RunTriggered, data); err != nil {
 		return fmt.Errorf("publish run triggered: %w", err)
 	}
 	return nil
