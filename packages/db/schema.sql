@@ -374,6 +374,16 @@ CREATE TABLE IF NOT EXISTS model_usage (
     cost                DECIMAL(10,6) NOT NULL DEFAULT 0,
     latency_ms          INTEGER DEFAULT 0,
     success             BOOLEAN NOT NULL DEFAULT true,
+    requested_model TEXT,
+    reported_model TEXT,
+    reported_provider TEXT,
+    provider_request_id TEXT,
+    usage_status TEXT NOT NULL DEFAULT 'legacy',
+    reported_input_tokens BIGINT,
+    reported_output_tokens BIGINT,
+    reported_total_tokens BIGINT,
+    cached_input_tokens BIGINT,
+    reasoning_tokens BIGINT,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -658,4 +668,19 @@ CREATE INDEX IF NOT EXISTS idx_agent_items_thread_id ON agent_items(thread_id);
 CREATE INDEX IF NOT EXISTS idx_agent_items_turn_id ON agent_items(turn_id);
 CREATE INDEX IF NOT EXISTS idx_agent_items_type ON agent_items(item_type);
 CREATE INDEX IF NOT EXISTS idx_agent_items_status ON agent_items(status);
+
+CREATE TABLE IF NOT EXISTS agentvault_outbox (
+    task_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    repository_id TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('web', 'voice', 'dev-plan')),
+    created_ns BIGINT NOT NULL,
+    destination_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'delivered', 'dead')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt BIGINT NOT NULL DEFAULT 0,
+    lease_until BIGINT NOT NULL DEFAULT 0,
+    lease_token TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_agentvault_outbox_due ON agentvault_outbox (destination_id, project_id, state, next_attempt, lease_until);
 
