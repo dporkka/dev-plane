@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "identity-demo",
+  "backend": "go",
+  "ui": "syntyr",
+  "database": "postgres",
+  "capabilities": [
+    "identity-dedicated",
+    "identity-passkeys",
+    "identity-mfa",
+    "identity-recovery",
+    "identity-service-accounts",
+    "identity-api-keys"
+  ],
+  "deployment": "local"
+}
