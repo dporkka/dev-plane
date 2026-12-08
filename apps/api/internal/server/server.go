@@ -26,12 +26,13 @@ import (
 
 // Server is the HTTP server for the API service.
 type Server struct {
-	router   chi.Router
-	db       *sql.DB
-	logger   *slog.Logger
-	config   *config.Config
-	eventBus *events.Bus
-	httpSrv  *http.Server
+	router           chi.Router
+	db               *sql.DB
+	logger           *slog.Logger
+	config           *config.Config
+	eventBus         *events.Bus
+	httpSrv          *http.Server
+	agentVaultOutbox *agentvaultclient.Outbox
 }
 
 // New creates a new Server with all routes and middleware configured.
@@ -68,7 +69,8 @@ func (s *Server) routes() {
 
 	// Built-in Chi middleware
 	s.router.Use(middleware.RequestID)
-	s.router.Use(middleware.RealIP)
+	// Preserve the socket peer. Forwarded addresses require an explicitly
+	// configured trusted proxy boundary; arbitrary client headers are not authority.
 
 	// Custom middleware
 	s.router.Use(appmiddleware.Logger(s.logger))
@@ -104,8 +106,11 @@ func (s *Server) routes() {
 	if s.eventBus != nil {
 		h = h.WithEventBus(s.eventBus)
 	}
-	if av := agentvaultclient.NewClient(s.config.AgentVaultURL, s.config.AgentVaultToken); av != nil {
-		h = h.WithAgentVault(av, s.config.AgentVaultProject)
+	if av := agentvaultclient.NewScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject); av != nil {
+		h = h.WithAgentVault(av)
+		s.agentVaultOutbox = agentvaultclient.NewOutbox(s.db, av)
+	} else if s.config.AgentVaultURL != "" {
+		s.logger.Warn("AgentVault logging disabled: configure a secure endpoint and explicit project binding")
 	}
 	ghAuth := handlers.NewGitHubAuthHandler(s.db, s.config)
 	wh := handlers.NewWebhookHandler().
@@ -234,6 +239,7 @@ func (s *Server) routes() {
 
 			// Dashboard
 			r.Get("/organizations/{orgID}/dashboard", h.GetDashboard)
+			r.Get("/organizations/{orgID}/model-usage", h.GetModelUsage)
 
 			// Integrations
 			r.Get("/integrations/providers", h.ListIntegrationProviders)
@@ -262,6 +268,11 @@ func (s *Server) Start(addr string) error {
 		IdleTimeout:       120 * time.Second,
 	}
 	return s.httpSrv.ListenAndServe()
+}
+
+// RunAgentVaultOutbox runs the optional delivery loop until cancellation.
+func (s *Server) RunAgentVaultOutbox(ctx context.Context) {
+	s.agentVaultOutbox.Run(ctx, s.logger)
 }
 
 // Shutdown gracefully stops the HTTP server and closes dependencies.
