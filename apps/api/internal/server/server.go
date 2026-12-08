@@ -68,7 +68,8 @@ func (s *Server) routes() {
 
 	// Built-in Chi middleware
 	s.router.Use(middleware.RequestID)
-	s.router.Use(middleware.RealIP)
+	// Preserve the socket peer. Forwarded addresses require an explicitly
+	// configured trusted proxy boundary; arbitrary client headers are not authority.
 
 	// Custom middleware
 	s.router.Use(appmiddleware.Logger(s.logger))
@@ -234,6 +235,7 @@ func (s *Server) routes() {
 
 			// Dashboard
 			r.Get("/organizations/{orgID}/dashboard", h.GetDashboard)
+			r.Get("/organizations/{orgID}/model-usage", h.GetModelUsage)
 
 			// Integrations
 			r.Get("/integrations/providers", h.ListIntegrationProviders)

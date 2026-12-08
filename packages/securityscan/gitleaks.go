@@ -1,9 +1,9 @@
 package securityscan
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 )
@@ -36,40 +36,21 @@ func (s *GitleaksScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResul
 	}
 
 	start := time.Now()
-
-	reportFile, err := os.CreateTemp("", "gitleaks-report-*.json")
-	if err != nil {
-		return nil, fmt.Errorf("create gitleaks report file: %w", err)
-	}
-	reportPath := reportFile.Name()
-	reportFile.Close()
-	defer os.Remove(reportPath)
-
-	args := []string{
-		"detect",
-		"--source", req.WorkspacePath,
-		"--verbose",
-		"--exit-code=0",
-		"--report-format", "json",
-		"--report-path", reportPath,
-	}
+	args := []string{"detect", "--redact=100", "--exit-code=0", "--report-format", "json", "--report-path", "-"}
 	if len(req.Files) > 0 {
-		// Gitleaks doesn't support per-file scanning directly;
-		// it scans the entire source path.
 		args = append(args, "--no-git")
 	}
-
-	cmd := exec.CommandContext(ctx, s.binary, args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("gitleaks scan timed out: %w", ctx.Err())
+	args = append(args, "--source", "")
+	report, exit, err := runLegacyScanner(ctx, s.binary, args, req.WorkspacePath)
+	if err != nil {
+		return nil, err
 	}
-
+	if exit != 0 {
+		return nil, fmt.Errorf("gitleaks execution failed with exit %d", exit)
+	}
 	duration := time.Since(start)
-
-	report, readErr := os.ReadFile(reportPath)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return nil, fmt.Errorf("read gitleaks report: %w", readErr)
+	if trimmed := bytes.TrimSpace(report); len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, fmt.Errorf("gitleaks report is not a JSON array")
 	}
 	findings, err := parseGitleaksJSON(report)
 	if err != nil {
@@ -81,6 +62,5 @@ func (s *GitleaksScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResul
 		Findings:    findings,
 		Summary:     buildSummary(findings, len(req.Files)),
 		Duration:    duration,
-		RawOutput:   string(output),
 	}, nil
 }
