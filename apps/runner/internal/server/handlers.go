@@ -214,13 +214,17 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 
 	lines, err := h.provider.StreamLogs(r.Context(), sessionID)
 	if err != nil {
-		if err == runtimes.ErrSessionNotFound {
+		if errors.Is(err, runtimes.ErrSessionNotFound) {
 			respondError(w, http.StatusNotFound, err)
 			return
 		}
 		respondError(w, http.StatusInternalServerError, err)
 		return
 	}
+
+	// Establish the stream only after the provider accepts the session. An
+	// idle workspace must not consume the client's establishment deadline.
+	flusher.Flush()
 
 	for {
 		select {
