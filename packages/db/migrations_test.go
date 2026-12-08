@@ -24,6 +24,7 @@ func TestRunMigrationsSQLite(t *testing.T) {
 
 	for _, table := range []string{
 		"agent_messages",
+		"agentvault_outbox",
 		"agent_runs",
 		"agent_steps",
 		"approvals",

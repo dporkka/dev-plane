@@ -27,18 +27,19 @@ type EventPublisher interface {
 
 // Handler is the base handler struct that provides access to shared dependencies.
 type Handler struct {
-	db                *sql.DB
-	logger            *slog.Logger
-	eventBus          EventPublisher
-	agentVault        *agentvaultclient.Client
-	agentVaultProject string
-	capabilityKernel  *capability.Kernel
-	runtimeProviders  map[string]runtimes.Provider
-	secretManager     *secrets.Manager
-	githubGateway     githubGateway
-	githubToken       string
-	deployGateway     deployGateway
-	deployToken       string
+	// Server-owned landing authority; nil deliberately disables completion.
+	factoryLandingTrust factoryLandingTrustResolver
+	db                  *sql.DB
+	logger              *slog.Logger
+	eventBus            EventPublisher
+	agentVaultOutbox    *agentvaultclient.Outbox
+	capabilityKernel    *capability.Kernel
+	runtimeProviders    map[string]runtimes.Provider
+	secretManager       *secrets.Manager
+	githubGateway       githubGateway
+	githubToken         string
+	deployGateway       deployGateway
+	deployToken         string
 
 	// integrationValidator is an optional override for integration credential
 	// validation. When nil, the default gateway-based validation is used.
@@ -74,9 +75,8 @@ func (h *Handler) WithEventPublisher(pub EventPublisher) *Handler {
 }
 
 // WithAgentVault enables optional durable event logging to AgentVault.
-func (h *Handler) WithAgentVault(client *agentvaultclient.Client, project string) *Handler {
-	h.agentVault = client
-	h.agentVaultProject = project
+func (h *Handler) WithAgentVault(client *agentvaultclient.Client) *Handler {
+	h.agentVaultOutbox = agentvaultclient.NewOutbox(h.db, client)
 	return h
 }
 

@@ -14,9 +14,11 @@ require (
 	github.com/ai-dev-control-plane/prfactory v0.0.0
 	github.com/ai-dev-control-plane/readiness v0.0.0
 	github.com/ai-dev-control-plane/repo-intel v0.0.0
+	github.com/ai-dev-control-plane/repoprotocol v0.0.0
+	github.com/ai-dev-control-plane/scheduler v0.0.0
 	github.com/ai-dev-control-plane/reviewer v0.0.0
 	github.com/ai-dev-control-plane/runtimes v0.0.0
-	github.com/go-chi/chi/v5 v5.3.0
+	github.com/go-chi/chi/v5 v5.4.0
 	github.com/go-chi/cors v1.2.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
@@ -24,11 +26,11 @@ require (
 	github.com/lib/pq v1.12.3
 	github.com/mattn/go-sqlite3 v1.14.47
 	github.com/pressly/goose/v3 v3.27.1
-	go.opentelemetry.io/otel v1.46.0
+	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.44.0
-	go.opentelemetry.io/otel/metric v1.46.0
-	go.opentelemetry.io/otel/sdk v1.46.0
-	go.opentelemetry.io/otel/trace v1.46.0
+	go.opentelemetry.io/otel/metric v1.47.0
+	go.opentelemetry.io/otel/sdk v1.47.0
+	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/oauth2 v0.36.0
 )
 
@@ -62,6 +64,8 @@ replace (
 	github.com/ai-dev-control-plane/prfactory => ../../packages/prfactory
 	github.com/ai-dev-control-plane/readiness => ../../packages/readiness
 	github.com/ai-dev-control-plane/repo-intel => ../../packages/repo-intel
+	github.com/ai-dev-control-plane/repoprotocol => ../../packages/repoprotocol
+	github.com/ai-dev-control-plane/scheduler => ../../packages/scheduler
 	github.com/ai-dev-control-plane/reviewer => ../../packages/reviewer
 	github.com/ai-dev-control-plane/runtimes => ../../packages/runtimes
 	github.com/ai-dev-control-plane/securityscan => ../../packages/securityscan

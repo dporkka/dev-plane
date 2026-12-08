@@ -2,6 +2,7 @@ package securityscan
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"time"
@@ -41,31 +42,42 @@ func (s *SemgrepScanner) Scan(ctx context.Context, req ScanRequest) (*ScanResult
 		"--config", "auto",
 		"--json",
 		"--error",
-		req.WorkspacePath,
+		"", // replaced with absolute workspace by the runner
 	}
 
-	cmd := exec.CommandContext(ctx, s.binary, args...)
-	output, err := cmd.CombinedOutput()
-	// Semgrep exits with code 1 when findings exist; this is expected behavior.
-	if err != nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("semgrep scan timed out: %w", ctx.Err())
+	output, exit, err := runLegacyScanner(ctx, s.binary, args, req.WorkspacePath)
+	if err != nil {
+		return nil, err
 	}
-	if err != nil && cmd.ProcessState.ExitCode() != 1 {
-		return nil, fmt.Errorf("semgrep scan failed: %w\noutput: %s", err, string(output))
+	if exit != 0 && exit != 1 {
+		return nil, fmt.Errorf("scanner execution failed with exit %d", exit)
 	}
 
 	duration := time.Since(start)
 
+	var envelope struct {
+		Results json.RawMessage `json:"results"`
+		Errors  json.RawMessage `json:"errors"`
+	}
+	if json.Unmarshal(output, &envelope) != nil || !isJSONArray(envelope.Results) || !isJSONArray(envelope.Errors) {
+		return nil, fmt.Errorf("semgrep report missing results or errors array")
+	}
+	var scanErrors []json.RawMessage
+	if json.Unmarshal(envelope.Errors, &scanErrors) != nil || len(scanErrors) > 0 {
+		return nil, fmt.Errorf("semgrep reported incomplete analysis")
+	}
 	findings, err := parseSemgrepJSON(output)
 	if err != nil {
 		return nil, err
 	}
 
+	if (exit == 1) != (len(findings) > 0) {
+		return nil, fmt.Errorf("semgrep exit/result mismatch")
+	}
 	return &ScanResult{
 		ScannerName: s.Name(),
 		Findings:    findings,
 		Summary:     buildSummary(findings, len(req.Files)),
 		Duration:    duration,
-		RawOutput:   string(output),
 	}, nil
 }
