@@ -25,11 +25,17 @@ type EventPublisher interface {
 	Publish(subject string, data []byte) error
 }
 
+// WorkspaceEventSource supplies tenant-scoped, cursor-resumable workspace observations.
+type WorkspaceEventSource interface {
+	SubscribeWorkspaceEvents(ctx context.Context, organizationID string, afterSequence uint64) (<-chan events.WorkspaceStreamMessage, func(), error)
+}
+
 // Handler is the base handler struct that provides access to shared dependencies.
 type Handler struct {
 	db                *sql.DB
 	logger            *slog.Logger
 	eventBus          EventPublisher
+	workspaceEvents   WorkspaceEventSource
 	agentVault        *agentvaultclient.Client
 	agentVaultProject string
 	capabilityKernel  *capability.Kernel
@@ -64,6 +70,14 @@ func NewHandler(db *sql.DB, logger *slog.Logger) *Handler {
 // Call this after NewHandler to enable event publishing from handlers.
 func (h *Handler) WithEventBus(bus *events.Bus) *Handler {
 	h.eventBus = bus
+	return h
+}
+
+// WithWorkspaceEventSource injects the tenant-filtered live event source.
+// It is separate from the general event publisher so tests can prove that
+// no NATS subscription is attempted when a caller lacks organization access.
+func (h *Handler) WithWorkspaceEventSource(source WorkspaceEventSource) *Handler {
+	h.workspaceEvents = source
 	return h
 }
 

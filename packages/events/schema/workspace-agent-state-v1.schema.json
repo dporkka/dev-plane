@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev-plane.local/schemas/factory.agent.v1.json",
+  "title": "Factory workspace agent-state observation",
+  "description": "Tenant-scoped, ordered agent lifecycle observation. needs_approval does not grant approval or authorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "event_id",
+    "organization_id",
+    "workspace_id",
+    "agent_id",
+    "sequence",
+    "state",
+    "occurred_at"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "factory.agent.v1"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "organization_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "actor_id": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "agent_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "previous_state": {
+      "type": "string",
+      "enum": [
+        "starting",
+        "working",
+        "waiting",
+        "needs_approval",
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "starting",
+        "working",
+        "waiting",
+        "needs_approval",
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "activity": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "required": [
+            "previous_state"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "starting"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "starting"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "working",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "working"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "waiting",
+              "needs_approval",
+              "completed",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "waiting"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "working",
+              "needs_approval",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "needs_approval"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "working",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "completed"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": false
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "failed"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": false
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "cancelled"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": false
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "starting"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "working",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "working"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "waiting",
+              "needs_approval",
+              "completed",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "waiting"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "working",
+              "needs_approval",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "needs_approval"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "working",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "completed"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": false
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "failed"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": false
+    },
+    {
+      "if": {
+        "properties": {
+          "previous_state": {
+            "const": "cancelled"
+          }
+        },
+        "required": [
+          "previous_state"
+        ]
+      },
+      "then": false
+    }
+  ]
+}

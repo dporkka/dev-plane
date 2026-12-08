@@ -37,7 +37,7 @@ yarn-error.log*
 
 # Data
 data/
-workspaces/
+/workspaces/
 *.db
 *.db-shm
 *.db-wal

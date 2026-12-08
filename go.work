@@ -8,8 +8,8 @@ use (
 	./apps/runner
 	./apps/worker
 	./infra/networking
-	./packages/agents
 	./packages/agent-runtime
+	./packages/agents
 	./packages/crypto
 	./packages/db
 	./packages/events
@@ -27,4 +27,5 @@ use (
 	./packages/securityscan
 	./packages/vcs
 	./packages/verifier
+	./packages/workspaces
 )

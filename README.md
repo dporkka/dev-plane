@@ -48,6 +48,14 @@
 
 ---
 
+## Interactive factory workspaces
+
+Persistent terminal sessions are modeled separately from task execution sandboxes. The versioned contract and native CLI adapters in `packages/workspaces` select Herdr for interactive agent work, tmux for headless jobs, and support Zellij as an optional interactive backend. `NewLocalRegistry()` wires the three tested adapters; readiness is checked at selection time and attach operations are returned as local argv rather than run inside the API service. `packages/runtimes` continues to own isolated local/container execution environments; transport (OpenSSH/ET), provisioning (Nix/pyinfra), and terminal parsing (libghostty-vt) remain separate layers.
+
+Agent lifecycle observations use `factory.agent.v1`, include event IDs and per-agent sequence numbers, and validate state transitions. `needs_approval` is informational only: authorization and approval remain the responsibility of the control-plane policy layer. The NATS `WORKSPACES` stream uses 30-day limits retention and tenant-scoped subjects for lifecycle events; see [`packages/workspaces/README.md`](packages/workspaces/README.md) and [`docs/workspace-event-consumers.md`](docs/workspace-event-consumers.md) for producer/consumer boundaries.
+
+---
+
 ## Tech Stack
 
 ### Frontend

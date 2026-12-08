@@ -26,12 +26,13 @@ import (
 
 // Server is the HTTP server for the API service.
 type Server struct {
-	router   chi.Router
-	db       *sql.DB
-	logger   *slog.Logger
-	config   *config.Config
-	eventBus *events.Bus
-	httpSrv  *http.Server
+	router               chi.Router
+	db                   *sql.DB
+	logger               *slog.Logger
+	config               *config.Config
+	eventBus             *events.Bus
+	workspaceStreamReady bool
+	httpSrv              *http.Server
 }
 
 // New creates a new Server with all routes and middleware configured.
@@ -50,9 +51,17 @@ func New(cfg *config.Config, database *sql.DB, logger *slog.Logger) *Server {
 			logger.Warn("failed to connect to NATS, event publishing disabled", "error", err)
 		} else {
 			if err := bus.CreateStreams(); err != nil {
-				logger.Warn("failed to create NATS streams, event publishing disabled", "error", err)
+				logger.Warn("failed to create core NATS streams, event publishing disabled", "error", err)
+				if closeErr := bus.Close(); closeErr != nil {
+					logger.Warn("failed to close unavailable NATS event bus", "error", closeErr)
+				}
 			} else {
 				s.eventBus = bus
+				if err := bus.CreateWorkspaceStream(); err != nil {
+					logger.Warn("workspace event stream unavailable; existing event publishing remains enabled", "error", err)
+				} else {
+					s.workspaceStreamReady = true
+				}
 				logger.Info("NATS event bus connected", "url", cfg.NATSURL)
 			}
 		}
@@ -68,7 +77,8 @@ func (s *Server) routes() {
 
 	// Built-in Chi middleware
 	s.router.Use(middleware.RequestID)
-	s.router.Use(middleware.RealIP)
+	// Keep the socket peer as the client IP. Forwarded headers are untrusted
+	// until deployment configuration supplies an explicit trusted-proxy list.
 
 	// Custom middleware
 	s.router.Use(appmiddleware.Logger(s.logger))
@@ -76,7 +86,7 @@ func (s *Server) routes() {
 	s.router.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   s.config.AllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Last-Event-ID", "X-Request-ID"},
 		ExposedHeaders:   []string{"Link", "X-Trace-ID"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -103,6 +113,9 @@ func (s *Server) routes() {
 	}
 	if s.eventBus != nil {
 		h = h.WithEventBus(s.eventBus)
+		if s.workspaceStreamReady {
+			h = h.WithWorkspaceEventSource(s.eventBus)
+		}
 	}
 	if av := agentvaultclient.NewClient(s.config.AgentVaultURL, s.config.AgentVaultToken); av != nil {
 		h = h.WithAgentVault(av, s.config.AgentVaultProject)
@@ -203,6 +216,7 @@ func (s *Server) routes() {
 
 			// Workspaces
 			r.Get("/tasks/{taskID}/workspaces", h.ListTaskWorkspaces)
+			r.Get("/workspaces/events", h.StreamWorkspaceEvents)
 			r.Get("/workspaces/{id}", h.GetWorkspace)
 			r.Post("/workspaces/{id}/destroy", h.DestroyWorkspace)
 			r.Get("/workspaces/{id}/diff", h.GetWorkspaceDiff)
