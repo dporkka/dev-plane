@@ -135,3 +135,28 @@ func TestEvidenceStoreRoundTripAndExactHeadLookup(t *testing.T) {
 		t.Fatalf("ValidateHead() error = %v", err)
 	}
 }
+
+func TestGenericStoreRejectsFactoryLeaseAndEvidenceWrites(t *testing.T) {
+	database, err := New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err = database.RunMigrations("migrations"); err != nil {
+		t.Fatal(err)
+	}
+	id := repoprotocol.FactoryExecutionWorkPrefix + "fixture"
+	item := repoprotocol.WorkItem{ID: id, Repository: "example/a", Objective: "fixture", OwnershipPaths: []string{"main.go"}, Risk: repoprotocol.RiskHigh, Cost: 1, BaseSHA: "fixture", State: repoprotocol.WorkReady}
+	if err = database.PutWorkItem(context.Background(), item); err == nil {
+		t.Fatal("unfenced factory work write")
+	}
+	if err = database.PutEvidenceBundle(context.Background(), repoprotocol.EvidenceBundle{WorkItemID: id, HeadSHA: "head", BaseSHA: "base"}); err == nil {
+		t.Fatal("unfenced factory evidence write")
+	}
+	for _, table := range []string{"work_items", "evidence_bundles"} {
+		var n int
+		if err = database.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatal(table, n, err)
+		}
+	}
+}
