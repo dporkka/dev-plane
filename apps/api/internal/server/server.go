@@ -68,7 +68,8 @@ func (s *Server) routes() {
 
 	// Built-in Chi middleware
 	s.router.Use(middleware.RequestID)
-	s.router.Use(middleware.RealIP)
+	// Preserve the socket peer. Forwarded addresses require an explicitly
+	// configured trusted proxy boundary; arbitrary client headers are not authority.
 
 	// Custom middleware
 	s.router.Use(appmiddleware.Logger(s.logger))
@@ -104,8 +105,10 @@ func (s *Server) routes() {
 	if s.eventBus != nil {
 		h = h.WithEventBus(s.eventBus)
 	}
-	if av := agentvaultclient.NewClient(s.config.AgentVaultURL, s.config.AgentVaultToken); av != nil {
-		h = h.WithAgentVault(av, s.config.AgentVaultProject)
+	if av := agentvaultclient.NewScopedClient(s.config.AgentVaultURL, s.config.AgentVaultToken, s.config.AgentVaultAllowedProjectID, s.config.AgentVaultProject); av != nil {
+		h = h.WithAgentVault(av)
+	} else if s.config.AgentVaultURL != "" {
+		s.logger.Warn("AgentVault logging disabled: configure a secure endpoint and explicit project binding")
 	}
 	ghAuth := handlers.NewGitHubAuthHandler(s.db, s.config)
 	wh := handlers.NewWebhookHandler().
@@ -234,6 +237,7 @@ func (s *Server) routes() {
 
 			// Dashboard
 			r.Get("/organizations/{orgID}/dashboard", h.GetDashboard)
+			r.Get("/organizations/{orgID}/model-usage", h.GetModelUsage)
 
 			// Integrations
 			r.Get("/integrations/providers", h.ListIntegrationProviders)

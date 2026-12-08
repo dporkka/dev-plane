@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -24,9 +25,11 @@ type Event struct {
 
 // Client writes Dev Plane lifecycle events to AgentVault's local HTTP API.
 type Client struct {
-	baseURL    string
-	authToken  string
-	httpClient *http.Client
+	baseURL          string
+	authToken        string
+	httpClient       *http.Client
+	allowedProjectID string
+	vaultProject     string
 }
 
 // NewClient creates an AgentVault client. Empty URLs or tokens disable logging.
@@ -41,12 +44,24 @@ func NewClient(baseURL, authToken string) *Client {
 		authToken: authToken,
 		httpClient: &http.Client{
 			Timeout: 3 * time.Second,
+			// A configured capture endpoint is a trust boundary. Do not forward
+			// credentials or event contents to a redirect destination.
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
 
 // LogEvent captures an event as an AgentVault inbox note.
 func (c *Client) LogEvent(ctx context.Context, event Event) error {
+	if c != nil && c.allowedProjectID != "" {
+		return fmt.Errorf("scoped agentvault client requires typed receipts")
+	}
+	return c.logEvent(ctx, event)
+}
+
+func (c *Client) logEvent(ctx context.Context, event Event) error {
 	if c == nil {
 		return nil
 	}
@@ -104,8 +119,13 @@ func renderEventText(event Event) string {
 	if event.ExternalID != "" {
 		b.WriteString(fmt.Sprintf("- External ID: %s\n", event.ExternalID))
 	}
-	for key, value := range event.Metadata {
-		b.WriteString(fmt.Sprintf("- %s: %v\n", key, value))
+	keys := make([]string, 0, len(event.Metadata))
+	for key := range event.Metadata {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		b.WriteString(fmt.Sprintf("- %s: %v\n", key, event.Metadata[key]))
 	}
 	return b.String()
 }

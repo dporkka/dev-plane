@@ -127,11 +127,12 @@ Dev Plane can capture task lifecycle events into a local [AgentVault](https://gi
 
 ```bash
 AGENTVAULT_URL=http://127.0.0.1:47321
-AGENTVAULT_TOKEN=<token printed by agentvault serve>
+AGENTVAULT_TOKEN=<injected vault service credential>
 AGENTVAULT_PROJECT=dev-plane
+AGENTVAULT_ALLOWED_PROJECT_ID=<canonical project UUID>
 ```
 
-When configured, task creation events are posted to AgentVault's `/capture` endpoint. Logging is best-effort; Dev Plane continues working if AgentVault is offline.
+When configured with an explicit project binding, minimal versioned task-creation receipts are posted to AgentVault's `/capture` endpoint. Task titles, descriptions, specs and arbitrary metadata are not exported. Only the bound project is eligible. Plain HTTP is accepted only at a literal loopback address; an authenticated remote gateway must use HTTPS. Redirects are rejected. Logging remains best-effort; Dev Plane continues working if AgentVault is offline. The destination must be isolated for the admitted project; this is not a multi-tenant authorization service.
 
 ### Dev Plan Brief Handoff
 
