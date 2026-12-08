@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	agentvaultclient "github.com/ai-dev-control-plane/api/internal/agentvault"
 	"github.com/ai-dev-control-plane/api/internal/authz"
 	"github.com/ai-dev-control-plane/api/internal/respond"
 	"github.com/ai-dev-control-plane/events"
@@ -124,17 +125,20 @@ func decodeApproveSpecRequest(r *http.Request) (ApproveSpecRequest, error) {
 }
 
 // Valid status transitions: map[current_status] -> []allowed_next_statuses
+// taskCanceledStatus preserves the existing persisted and API status spelling.
+const taskCanceledStatus = "cancelled" //nolint:misspell // stable wire and database value
+
 var validStatusTransitions = map[string][]string{
-	"backlog":     {"spec_review", "cancelled"},
-	"spec_review": {"approved", "backlog", "cancelled"},
-	"approved":    {"running", "cancelled"},
-	"running":     {"reviewing", "failed", "cancelled"},
-	"reviewing":   {"pr_created", "running", "failed", "cancelled"},
-	"pr_created":  {"deploying", "done", "running", "cancelled"},
-	"deploying":   {"done", "failed", "cancelled"},
-	"done":        {},
-	"failed":      {"backlog", "running", "cancelled"},
-	"cancelled":   {"backlog"},
+	"backlog":          {"spec_review", taskCanceledStatus},
+	"spec_review":      {"approved", "backlog", taskCanceledStatus},
+	"approved":         {"running", taskCanceledStatus},
+	"running":          {"reviewing", "failed", taskCanceledStatus},
+	"reviewing":        {"pr_created", "running", "failed", taskCanceledStatus},
+	"pr_created":       {"deploying", "done", "running", taskCanceledStatus},
+	"deploying":        {"done", "failed", taskCanceledStatus},
+	"done":             {},
+	"failed":           {"backlog", "running", taskCanceledStatus},
+	taskCanceledStatus: {"backlog"},
 }
 
 func isValidTransition(from, to string) bool {
@@ -192,7 +196,7 @@ func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, http.StatusInternalServerError, err)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var tasks []Task
 	for rows.Next() {
@@ -261,8 +265,6 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, http.StatusInternalServerError, err)
 		return
 	}
-
-	h.logAgentVaultEvent(ctx, taskCreatedEvent(task, "web"))
 
 	respond.JSON(w, http.StatusCreated, task)
 }
@@ -467,7 +469,7 @@ func (h *Handler) ApproveSpec(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, map[string]string{"status": "approved"})
 }
 
-// CancelTask transitions a task to cancelled status.
+// CancelTask transitions a task to the cancellation status.
 func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user, ok := authz.RequireUser(w, r)
@@ -498,11 +500,11 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 
 	rowsAffected, _ := result.RowsAffected()
 	if rowsAffected == 0 {
-		respond.Error(w, http.StatusBadRequest, errors.New("task cannot be cancelled or not found"))
+		respond.Error(w, http.StatusBadRequest, errors.New("task cannot be cancelled or not found")) //nolint:misspell // existing response contract
 		return
 	}
 
-	respond.JSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
+	respond.JSON(w, http.StatusOK, map[string]string{"status": taskCanceledStatus})
 }
 
 type taskScanner interface {
@@ -589,7 +591,35 @@ func (h *Handler) insertTask(ctx context.Context, opts createTaskOptions) (Task,
 		metadata = opts.Metadata
 	}
 
-	_, err := h.db.ExecContext(ctx, `
+	// The optional vault receipt must commit atomically with the task. Foreign
+	// project and unsupported ingress tasks keep the existing non-export path.
+	receiptSource := source
+	if receiptSource == "dev_plan_brief" {
+		receiptSource = "dev-plan"
+	}
+	type taskExecutor interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	}
+	var executor taskExecutor = h.db
+	var tx *sql.Tx
+	if h.agentVaultOutbox.AdmitsTask(opts.ProjectID, receiptSource) {
+		var err error
+		tx, err = h.db.BeginTx(ctx, nil)
+		if err != nil {
+			return Task{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		var belongs bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM repositories
+			WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL)`, opts.RepositoryID, opts.ProjectID).Scan(&belongs); err != nil {
+			return Task{}, err
+		}
+		if !belongs {
+			return Task{}, errors.New("repository not found in admitted project")
+		}
+		executor = tx
+	}
+	_, err := executor.ExecContext(ctx, `
 		INSERT INTO tasks (id, project_id, repository_id, created_by, source, source_id, title,
 			description, status, priority, risk_level, target_branch, spec,
 			acceptance_criteria, max_cost, max_runtime_minutes, approval_requirements, metadata, created_at, updated_at)
@@ -598,6 +628,19 @@ func (h *Handler) insertTask(ctx context.Context, opts createTaskOptions) (Task,
 	`, id, opts.ProjectID, opts.RepositoryID, opts.CreatedBy, source, opts.SourceID, opts.Title, desc, priority, riskLevel, targetBranch, spec, opts.MaxCost, metadata, now)
 	if err != nil {
 		return Task{}, err
+	}
+
+	if tx != nil {
+		if err := h.agentVaultOutbox.Enqueue(ctx, tx, agentvaultclient.TaskCreatedReceipt{
+			TaskID: id, ProjectID: opts.ProjectID, RepositoryID: opts.RepositoryID,
+			Source: receiptSource, CreatedAt: now,
+		}); err != nil {
+			h.logger.Error("agentvault receipt could not be persisted")
+			return Task{}, errors.New("task receipt persistence failed")
+		}
+		if err := tx.Commit(); err != nil {
+			return Task{}, err
+		}
 	}
 
 	task := Task{
