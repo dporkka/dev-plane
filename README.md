@@ -12,6 +12,12 @@
 
 ---
 
+## Open source and managed deployment pilot
+
+Dev Plane is MIT licensed and self-hostable. Existing open-source capabilities do not require a paid subscription. We are exploring a separately operated, customer-controlled managed deployment pilot for engineering teams; hosted execution is not generally available. See the [open-source commitment, proposed pilot and readiness gates](docs/commercialization.md).
+
+---
+
 ## Architecture
 
 ```
