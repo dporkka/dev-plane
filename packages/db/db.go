@@ -37,14 +37,22 @@ func New(databaseURL string) (*DB, error) {
 
 // RunMigrations runs all pending Goose migrations in the given directory.
 func (db *DB) RunMigrations(migrationsDir string) error {
+	if err := CheckFactoryMigrationCustody(context.Background(), db.DB, db.Driver, migrationsDir); err != nil {
+		return err
+	}
+
 	if err := goose.SetDialect(gooseDialect(db.Driver)); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)
 	}
 	return goose.Up(db.DB, migrationsDir)
 }
 
-// RunMigrationsDown rolls back all migrations (use with caution — mainly for testing).
+// RunMigrationsDown rolls back one migration (use with caution — mainly for testing).
 func (db *DB) RunMigrationsDown(migrationsDir string) error {
+	if err := CheckFactoryMigrationCustody(context.Background(), db.DB, db.Driver, migrationsDir); err != nil {
+		return err
+	}
+
 	if err := goose.SetDialect(gooseDialect(db.Driver)); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)
 	}
@@ -163,7 +171,7 @@ func (db *DB) WithTxOpts(ctx context.Context, opts *sql.TxOptions, fn TxFunc) er
 
 // Ping verifies the database connection is alive.
 func (db *DB) Ping(ctx context.Context) error {
-	return db.DB.PingContext(ctx)
+	return db.PingContext(ctx)
 }
 
 // Close closes the underlying database connection.

@@ -44,16 +44,16 @@ func TestRunLeaseClaimIsExclusiveAndCannotStealActiveRun(t *testing.T) {
 	db := newRunLeaseTestDB(t)
 	lease := NewRunLeaseManager(db, slog.Default())
 	now := time.Date(2026, 11, 19, 20, 0, 0, 0, time.UTC)
-	if err := lease.Acquire(context.Background(), "queued", "owner-a", now, time.Minute); err != nil {
+	if err := lease.acquireAt(context.Background(), db, "queued", "owner-a", now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.Acquire(context.Background(), "queued", "owner-b", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.acquireAt(context.Background(), db, "queued", "owner-b", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("claim collision: %v", err)
 	}
-	if err := lease.Acquire(context.Background(), "live", "owner-c", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.acquireAt(context.Background(), db, "live", "owner-c", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("active run claim: %v", err)
 	}
-	if err := lease.Acquire(context.Background(), "completed", "owner-c", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.acquireAt(context.Background(), db, "completed", "owner-c", now, time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("terminal run claim: %v", err)
 	}
 }
@@ -62,20 +62,20 @@ func TestRunLeaseRenewFencesExpiredOrWrongToken(t *testing.T) {
 	db := newRunLeaseTestDB(t)
 	lease := NewRunLeaseManager(db, slog.Default())
 	now := time.Date(2026, 11, 19, 20, 0, 0, 0, time.UTC)
-	if err := lease.Acquire(context.Background(), "queued", "owner-a", now, 90*time.Second); err != nil {
+	if err := lease.acquireAt(context.Background(), db, "queued", "owner-a", now, 90*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	_, err := db.Exec("UPDATE agent_runs SET status = 'running' WHERE id = 'queued'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.Renew(context.Background(), "queued", "owner-b", now.Add(time.Second), time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.renewAt(context.Background(), db, "queued", "owner-b", now.Add(time.Second), time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("wrong owner renewed: %v", err)
 	}
-	if err := lease.Renew(context.Background(), "queued", "owner-a", now.Add(30*time.Second), time.Minute); err != nil {
+	if err := lease.renewAt(context.Background(), db, "queued", "owner-a", now.Add(30*time.Second), time.Minute); err != nil {
 		t.Fatalf("valid renew: %v", err)
 	}
-	if err := lease.Renew(context.Background(), "queued", "owner-a", now.Add(92*time.Second), time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
+	if err := lease.renewAt(context.Background(), db, "queued", "owner-a", now.Add(92*time.Second), time.Minute); !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("expired owner renewed: %v", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestRunLeaseReleaseKeepsNonterminalRunMarkedForRecovery(t *testing.T) {
 	db := newRunLeaseTestDB(t)
 	lease := NewRunLeaseManager(db, slog.Default())
 	now := time.Date(2026, 11, 19, 20, 0, 0, 0, time.UTC)
-	if err := lease.Acquire(context.Background(), "queued", "owner-a", now, time.Minute); err != nil {
+	if err := lease.acquireAt(context.Background(), db, "queued", "owner-a", now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if err := lease.Release(context.Background(), "queued", "owner-a"); err != nil {
@@ -132,14 +132,14 @@ func TestRunLeaseSweepMarksOnlyExpiredLiveRunsWithoutReplaying(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := lease.FlagExpired(context.Background(), now, 20)
+	got, err := lease.flagExpiredAt(context.Background(), db, now, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0] != "live" {
 		t.Fatalf("flagged=%v, want only live", got)
 	}
-	got, err = lease.FlagExpired(context.Background(), now.Add(time.Minute), 20)
+	got, err = lease.flagExpiredAt(context.Background(), db, now.Add(time.Minute), 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestRunLeaseSweepMarksOnlyExpiredLiveRunsWithoutReplaying(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO agent_runs (id,status,execution_lease_token,execution_lease_expires_at) VALUES ('admitting','admitting','owner-z',?)", now.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	got, err = lease.FlagExpired(context.Background(), now, 20)
+	got, err = lease.flagExpiredAt(context.Background(), db, now, 20)
 	if err != nil || len(got) != 1 || got[0] != "admitting" {
 		t.Fatalf("admitting claim not flagged for review: %v %v", got, err)
 	}
@@ -298,12 +298,12 @@ func TestRunLeaseSweepFlagsRetainedQueuedLease(t *testing.T) {
 	db := newRunLeaseTestDB(t)
 	lease := NewRunLeaseManager(db, slog.Default())
 	now := time.Date(2026, 11, 19, 20, 0, 0, 0, time.UTC)
-	if err := lease.Acquire(context.Background(), "queued", "orphan", now, time.Minute); err != nil {
+	if err := lease.acquireAt(context.Background(), db, "queued", "orphan", now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	// Execution failed before setting running, and scheduler release put it
 	// back to queued. The retained token must still receive review marking.
-	flagged, err := lease.FlagExpired(context.Background(), now.Add(2*time.Minute), 10)
+	flagged, err := lease.flagExpiredAt(context.Background(), db, now.Add(2*time.Minute), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,5 +365,31 @@ func TestRunLeaseExecuteStillCancelsExternallyCanceledRun(t *testing.T) {
 	})
 	if !errors.Is(err, ErrRunLeaseUnavailable) {
 		t.Fatalf("user cancellation not respected: %v", err)
+	}
+}
+
+func TestRunLeaseAcquisitionDBErrorDoesNotReleaseForeignAdmission(t *testing.T) {
+	db := newRunLeaseTestDB(t)
+	if _, err := db.Exec(`UPDATE agent_runs SET status='admitting',execution_lease_token='foreign' WHERE id='queued';
+ CREATE TRIGGER fixture_acquisition_error BEFORE UPDATE OF execution_lease_token ON agent_runs
+ WHEN OLD.execution_lease_token='foreign' BEGIN SELECT RAISE(ABORT,'fixture acquisition failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	executor := &leaseCompletingExecutor{db: db}
+	admission := &countingAdmission{}
+	handler := NewRunHandler(db, slog.Default(), nil).WithRunExecutor(executor).WithRunAdmission(admission).WithRunLease(NewRunLeaseManager(db, slog.Default()))
+	err := handler.HandleRunTriggered(&nats.Msg{Data: []byte(`{"run_id":"queued","task_id":"task-1"}`)})
+	if err == nil {
+		t.Fatal("acquisition error swallowed")
+	}
+	if executor.calls != 0 || admission.releases != 0 {
+		t.Fatalf("unconfirmed ownership changed foreign admission: calls=%d releases=%d", executor.calls, admission.releases)
+	}
+	if !errors.Is(err, ErrRunLeaseUnavailable) {
+		t.Fatalf("missing ownership failure classification: %v", err)
+	}
+	var status, token string
+	if err = db.QueryRow("SELECT status,execution_lease_token FROM agent_runs WHERE id='queued'").Scan(&status, &token); err != nil || status != "admitting" || token != "foreign" {
+		t.Fatal("foreign ownership changed", status, token, err)
 	}
 }
