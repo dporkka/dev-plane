@@ -114,6 +114,14 @@ type CallResult struct {
 	Model            string
 	Provider         string
 	FinishReason     string
+	// RequestedModel and reported identity are kept apart until the durable
+	// receipt migration. Model/Provider/Cost retain legacy routing semantics.
+	RequestedModel    string
+	ReportedModel     string
+	ReportedProvider  string
+	ProviderRequestID string
+	ReportedUsage     *ReportedUsage
+	UsageStatus       string
 }
 
 // Score represents the routing score for a model.
@@ -192,6 +200,18 @@ func (r *Router) SelectModel(ctx context.Context, taskType, difficulty, latencyR
 
 // RouteCall selects the best model and executes the call.
 func (r *Router) RouteCall(ctx context.Context, req CallRequest) (*CallResult, error) {
+	return r.routeCall(ctx, req, legacyAttempt)
+}
+
+type providerAttempt func(context.Context, Provider, CallRequest) (*CallResult, error, bool)
+
+func legacyAttempt(ctx context.Context, p Provider, req CallRequest) (*CallResult, error, bool) {
+	result, err := p.Call(ctx, req)
+	return result, err, err != nil
+}
+
+func (r *Router) routeCall(ctx context.Context, req CallRequest, attempt providerAttempt) (*CallResult, error) {
+
 	modelInfo, err := r.SelectModel(ctx, req.TaskType, req.Difficulty, req.LatencyReq, req.ContextSize, req.CostCap)
 	if err != nil {
 		return nil, fmt.Errorf("select model: %w", err)
@@ -212,10 +232,13 @@ func (r *Router) RouteCall(ctx context.Context, req CallRequest) (*CallResult, e
 
 	selectedReq := req
 	selectedReq.PreferredModel = modelInfo.Name
-	result, err := selectedProvider.Call(ctx, selectedReq)
+	result, err, retry := attempt(ctx, selectedProvider, selectedReq)
 	if err != nil {
 		// Try fallback to next best model
-		return r.tryFallback(ctx, req, modelInfo)
+		if !retry {
+			return nil, err
+		}
+		return r.tryFallback(ctx, req, modelInfo, attempt)
 	}
 
 	result.Model = modelInfo.Name
@@ -224,7 +247,7 @@ func (r *Router) RouteCall(ctx context.Context, req CallRequest) (*CallResult, e
 }
 
 // tryFallback attempts to call the next best available model.
-func (r *Router) tryFallback(ctx context.Context, req CallRequest, failedModel *ModelInfo) (*CallResult, error) {
+func (r *Router) tryFallback(ctx context.Context, req CallRequest, failedModel *ModelInfo, attempt providerAttempt) (*CallResult, error) {
 	for _, provider := range r.providers {
 		if !provider.IsAvailable() {
 			continue
@@ -235,11 +258,14 @@ func (r *Router) tryFallback(ctx context.Context, req CallRequest, failedModel *
 			}
 			fallbackReq := req
 			fallbackReq.PreferredModel = model.Name
-			result, err := provider.Call(ctx, fallbackReq)
+			result, err, retry := attempt(ctx, provider, fallbackReq)
 			if err == nil {
 				result.Model = model.Name
 				result.Provider = model.Provider
 				return result, nil
+			}
+			if !retry {
+				return nil, err
 			}
 		}
 	}
