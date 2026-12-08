@@ -137,3 +137,20 @@ func TestLoad_RejectsShortJWTSecret(t *testing.T) {
 		t.Fatal("expected error for short JWT_SECRET")
 	}
 }
+
+func TestAgentVaultReceiptMode(t *testing.T) {
+	t.Setenv("JWT_SECRET", "fixture-secret-at-least-32-characters")
+	for _, mode := range []string{"path-v1", "sha256-v1", "typo"} {
+		t.Setenv("AGENTVAULT_RECEIPT_MODE", mode)
+		cfg, err := Load()
+		if mode == "typo" {
+			if err == nil {
+				t.Fatal("unknown receipt mode accepted")
+			}
+			continue
+		}
+		if err != nil || cfg.AgentVaultReceiptMode != mode {
+			t.Fatalf("mode %s: %v", mode, err)
+		}
+	}
+}
