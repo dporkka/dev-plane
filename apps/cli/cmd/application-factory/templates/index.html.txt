@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}} | Application starter</title>
+<link rel="stylesheet" href="/assets/syntyr.css">
+</head>
+<body class="syn-root syn-page">
+<main class="syn-shell syn-stack">
+<header class="syn-stack">
+<p class="syn-badge">Local starter</p>
+<h1 class="syn-heading">{{name}}</h1>
+<p>Application foundation generated with Syntyr CSS.</p>
+</header>
+<section aria-labelledby="status-title" class="syn-stack">
+<h2 id="status-title" class="syn-heading">Application overview</h2>
+<div class="syn-table-wrap">
+<table class="syn-table"><caption>Current capabilities</caption>
+<thead><tr><th scope="col">Capability</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">HTTP service</th><td><a href="/healthz">Health endpoint</a></td></tr>
+<tr><th scope="row">Database</th><td>Migration supplied; not connected</td></tr>
+<tr><th scope="row">Identity and tenancy</th><td>Not implemented</td></tr>
+</tbody></table>
+</div>
+</section>
+<section aria-labelledby="preview-title" class="syn-stack">
+<h2 id="preview-title" class="syn-heading">Form component preview</h2>
+<p>Preview only. No data is submitted or saved.</p>
+<div class="syn-field">
+<label for="item-name" class="syn-label">Item name</label>
+<input id="item-name" class="syn-input" type="text" placeholder="Example item" disabled>
+</div>
+<button class="syn-button syn-button--primary" type="button" disabled>Save item (not available)</button>
+</section>
+</main>
+</body>
+</html>
