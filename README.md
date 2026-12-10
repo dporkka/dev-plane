@@ -1,6 +1,6 @@
-# AI Dev Control Plane
+# Dev Plane — AI Development Control Plane
 
-> A production-grade, self-hostable AI development control plane. Takes tasks from
+> A self-hostable AI development control plane. Takes tasks from
 > prompts, GitHub issues, Linear tickets, Slack/Discord commands, or voice transcripts and turns
 > them into isolated branches, code changes, tests, reviews, pull requests, and
 > deployment-gated releases.
@@ -87,7 +87,7 @@
 
 ```bash
 # Clone the repository
-git clone <repo-url> ai-dev-control-plane
+git clone https://github.com/dporkka/dev-plane.git ai-dev-control-plane
 cd ai-dev-control-plane
 
 # Copy environment template
@@ -123,7 +123,7 @@ make dev-worker      # Start worker service
 
 ### Optional AgentVault Logging
 
-Dev Plane can capture task lifecycle events into a local AgentVault inbox:
+Dev Plane can capture task lifecycle events into a local [AgentVault](https://github.com/dporkka/agentvault) inbox:
 
 ```bash
 AGENTVAULT_URL=http://127.0.0.1:47321
