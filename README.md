@@ -12,6 +12,30 @@
 
 ---
 
+## First useful result: inspect repository readiness
+
+Before starting services, connecting an external provider or creating an autonomous task, build the CLI and inspect a disposable checkout:
+
+```sh
+make build-cli
+./bin/dev-plane inspect --path=. --json
+```
+
+The first command builds the local CLI at bin/dev-plane; use the Go version required by the workspace and allow dependency downloads only under your environment policy. The second command returns repository-readiness findings without requesting task execution. Inspect the findings before making a task or granting repository permissions. This is a source-verified starting point, not newly executed runtime qualification.
+
+For an authorized local development workflow, follow [Quick Start](#quick-start), then the [CLI reference](#cli). A typical intended execution sequence is:
+
+```mermaid
+flowchart LR
+  A[Task intake] --> B[Isolated workspace]
+  B --> C[Code and tests]
+  C --> D[Review and approvals]
+  D --> E[Pull request]
+  E --> F[Deployment gate]
+```
+
+Do not infer merge or deployment authorization from successful task execution. Use the existing approval and runtime controls and validate the exact target environment. External integrations and optional services require separate configuration.
+
 ## Architecture
 
 ```
