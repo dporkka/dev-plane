@@ -8,6 +8,7 @@ import (
 	"time"
 
 	agentruntime "github.com/ai-dev-control-plane/agent-runtime"
+	"github.com/ai-dev-control-plane/agent-runtime/internal/conformance"
 )
 
 type fakeClient struct {
@@ -217,6 +218,9 @@ func TestRunTurnNormalizesMessageToolAndCompletionEvents(t *testing.T) {
 		}
 	}
 
+	if err := conformance.CheckSuccessfulTurn(got, thread.ID); err != nil {
+		t.Fatal(err)
+	}
 	if got[0].Type != agentruntime.EventTypeTurnStarted || got[0].TurnID != "req_1" {
 		t.Fatalf("turn start = %#v", got[0])
 	}

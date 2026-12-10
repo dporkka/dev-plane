@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	agentruntime "github.com/ai-dev-control-plane/agent-runtime"
+	"github.com/ai-dev-control-plane/agent-runtime/internal/conformance"
 )
 
 type fakeRPC struct {
@@ -277,6 +278,9 @@ func TestRunTurnStreamsProviderNeutralEvents(t *testing.T) {
 	}
 	if len(got) != 4 {
 		t.Fatalf("event count = %d, want 4: %#v", len(got), got)
+	}
+	if err := conformance.CheckSuccessfulTurn(got, "0199-codex-thread"); err != nil {
+		t.Fatal(err)
 	}
 	if got[0].Type != agentruntime.EventTypeTurnStarted || got[0].TurnID != "turn-1" {
 		t.Fatalf("first event = %#v", got[0])
