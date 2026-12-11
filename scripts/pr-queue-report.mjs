@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Read-only, fail-closed portfolio PR inventory. No repository mutations.
+import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 const DEFAULT_REPOS = 'dporkka/adacavo,nulang-org/nulang,dporkka/nulang-cloud,dporkka/dev-plane';
 const PAGE_SIZE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -241,7 +243,59 @@ async function getEvidence(repo, pr, getJson) {
   return diagnoseChecks(checkRuns.check_runs, statuses.statuses);
 }
 
-export async function collectPortfolio(repos, getJson, { now = new Date(), days = 7, staleDays = 3, maxPages = 20, inspect = 5 } = {}) {
+// Operator-nominated, exact-head successor planning. Never cancels checks,
+// removes PRs, changes draft state, or grants merge authority.
+export async function planSuccessorAdvisory(repo, inventory, nominations, compare) {
+  validateRepositories(repo);
+  if (repo.includes(',') || !Array.isArray(inventory) || !Array.isArray(nominations)
+      || nominations.length > 100 || typeof compare !== 'function') {
+    throw new Error('Invalid successor advisory inputs');
+  }
+  const validNumber = n => Number.isSafeInteger(n) && n > 0;
+  const validHead = h => typeof h === 'string' && /^[a-f0-9]{40}$/.test(h);
+  const heads = new Map();
+  for (const item of inventory) {
+    if (!validNumber(item?.number) || heads.has(item.number)) throw new Error('Invalid or duplicate inventory identity');
+    heads.set(item.number, item.head);
+  }
+  const predecessors = new Set();
+  const successors = new Set();
+  for (const n of nominations) {
+    if (!validNumber(n?.predecessor) || !validNumber(n.successor)
+        || !validHead(n.predecessorHead) || !validHead(n.successorHead)
+        || n.predecessor === n.successor || predecessors.has(n.predecessor)) {
+      throw new Error('Invalid or ambiguous successor nomination');
+    }
+    predecessors.add(n.predecessor);
+    successors.add(n.successor);
+  }
+  if ([...predecessors].some(n => successors.has(n))) throw new Error('Ambiguous successor chain: nominate final candidate directly');
+  const result = [];
+  for (const n of nominations) {
+    let action = 'keep';
+    if (heads.get(n.predecessor) === n.predecessorHead
+        && heads.get(n.successor) === n.successorHead
+        && n.predecessorHead !== n.successorHead) {
+      try {
+        const evidence = await compare(repo, n.predecessorHead, n.successorHead);
+        if (evidence?.status === 'ahead' && evidence.behind_by === 0
+            && Number.isSafeInteger(evidence.ahead_by) && evidence.ahead_by > 0
+            && evidence.merge_base_commit?.sha === n.predecessorHead) action = 'defer-discretionary';
+      } catch {
+        // An unavailable or incomplete comparison cannot suppress work.
+      }
+    }
+    result.push({ predecessor: n.predecessor, successor: n.successor, action, requiredChecks: 'unchanged' });
+  }
+  return result;
+}
+
+export async function collectPortfolio(repos, getJson, { now = new Date(), days = 7, staleDays = 3, maxPages = 20, inspect = 5, successorNominations = null } = {}) {
+  if (successorNominations !== null && (typeof successorNominations !== 'object'
+      || Array.isArray(successorNominations)
+      || Object.keys(successorNominations).some(repo => !repos.includes(repo)))) {
+    throw new Error('Successor nomination scope differs from requested repositories');
+  }
   const since = new Date(now.getTime() - days * DAY_MS);
   const reports = [];
   for (const repo of repos) {
@@ -253,6 +307,31 @@ export async function collectPortfolio(repos, getJson, { now = new Date(), days 
       const diagnosis = await getEvidence(repo, pr, getJson);
       pr.ci = diagnosis.status;
       pr.ciDiagnosis = diagnosis;
+    }
+    if (successorNominations !== null) {
+      const nominations = Object.hasOwn(successorNominations, repo) ? successorNominations[repo] : [];
+      report.successorAdvisory = await planSuccessorAdvisory(repo, report.priority, nominations,
+        (repository, from, to) => getJson(`/repos/${repository}/compare/${from}...${to}`));
+      // Re-read only nominated PR identities after comparison. An unavailable,
+      // closed or changed PR cannot be a basis for deferring qualification.
+      const verified = new Map();
+      for (const row of report.successorAdvisory) {
+        if (row.action !== 'defer-discretionary') continue;
+        for (const number of [row.predecessor, row.successor]) {
+          if (verified.has(number)) continue;
+          const expected = report.priority.find(pr => pr.number === number);
+          let unchanged = false;
+          try {
+            const actual = await getJson(`/repos/${repo}/pulls/${number}`);
+            unchanged = actual?.number === number && actual.state === 'open'
+              && actual.head?.sha === expected?.head;
+          } catch {
+            // Read failure is an unknown observation, not permission to defer.
+          }
+          verified.set(number, unchanged);
+        }
+        if (!verified.get(row.predecessor) || !verified.get(row.successor)) row.action = 'keep';
+      }
     }
     reports.push(report);
   }
@@ -289,6 +368,12 @@ export function formatMarkdown(data, { show = 10 } = {}) {
         lines.push(`  Attention checks: ${checks.join('; ')}${extra > 0 ? `; ${extra} more` : ''} (observed check statuses only; no root cause proven)`);
       }
     }
+    if (r.successorAdvisory?.length) {
+      lines.push('', 'Exact-head successor advisory (discretionary scheduling only; required checks unchanged):');
+      for (const a of r.successorAdvisory) {
+        lines.push(`- #${a.predecessor} → #${a.successor}: ${a.action}`);
+      }
+    }
     if (!r.priority.length) lines.push('No open PRs.');
     lines.push('');
   }
@@ -316,12 +401,37 @@ function positiveNumber(value, key, { allowZero = false } = {}) {
   return n;
 }
 
+// The file is an explicit operator input, never an instruction from PR text.
+async function readSuccessorNominations(path) {
+  let fd;
+  try {
+    fd = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const stat = await fd.stat();
+    if (!stat.isFile() || stat.size > 65536) throw new Error('unsupported file');
+    const buf = Buffer.alloc(65537);
+    let total = 0;
+    while (total < buf.length) {
+      const {bytesRead} = await fd.read(buf, total, buf.length - total, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    if (total > 65536) throw new Error('oversized file');
+    const value = JSON.parse(buf.subarray(0,total).toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid object');
+    return value;
+  } catch {
+    throw new Error('Invalid successor nomination file');
+  } finally {
+    if (fd) await fd.close();
+  }
+}
+
 async function main(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (!['--repos', '--days', '--stale-days', '--max-pages', '--inspect', '--show', '--format'].includes(k) || !argv[i + 1]) {
-      throw new Error(`Invalid argument ${k}; expected --repos/--days/--stale-days/--max-pages/--inspect/--show/--format followed by value`);
+    if (!['--repos', '--days', '--stale-days', '--max-pages', '--inspect', '--show', '--format', '--successor-nominations'].includes(k) || !argv[i + 1]) {
+      throw new Error(`Invalid argument ${k}; expected --repos/--days/--stale-days/--max-pages/--inspect/--show/--format/--successor-nominations followed by value`);
     }
     opts[k] = argv[++i];
   }
@@ -333,7 +443,9 @@ async function main(argv) {
   const show = positiveNumber(opts['--show'] ?? 10, 'show', { allowZero: true });
   const format = opts['--format'] ?? 'markdown';
   if (!['markdown', 'json'].includes(format)) throw new Error('Format must be markdown or json');
-  const data = await collectPortfolio(repos, apiGet, { days, staleDays, maxPages, inspect });
+  const successorNominations = opts['--successor-nominations']
+    ? await readSuccessorNominations(opts['--successor-nominations']) : null;
+  const data = await collectPortfolio(repos, apiGet, { days, staleDays, maxPages, inspect, successorNominations });
   process.stdout.write((format === 'json' ? JSON.stringify(data, null, 2) : formatMarkdown(data, { show })) + '\n');
 }
 
