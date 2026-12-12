@@ -465,7 +465,11 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 	if h.admission != nil {
 		decision, err := h.admission.AdmitRun(ctx, event.RunID, event.TaskID)
 		if err != nil {
-			return fmt.Errorf("admit run %s: %w", event.RunID, err)
+			admissionErr := fmt.Errorf("admit run %s: %w", event.RunID, err)
+			if nakErr := deferRunAdmission(msg, 5*time.Second); nakErr != nil {
+				return errors.Join(admissionErr, fmt.Errorf("defer failed run admission: %w", nakErr))
+			}
+			return admissionErr
 		}
 		if !decision.Allowed {
 			reason := strings.TrimSpace(decision.Reason)
@@ -476,12 +480,8 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 			if retryAfter <= 0 {
 				retryAfter = 5 * time.Second
 			}
-			if msg != nil && msg.Reply != "" {
-				if nakErr := msg.NakWithDelay(retryAfter); nakErr != nil &&
-					!errors.Is(nakErr, nats.ErrMsgNotBound) &&
-					!errors.Is(nakErr, nats.ErrMsgNoReply) {
-					return fmt.Errorf("defer run admission: %w", nakErr)
-				}
+			if nakErr := deferRunAdmission(msg, retryAfter); nakErr != nil {
+				return fmt.Errorf("defer run admission: %w", nakErr)
 			}
 			return fmt.Errorf("%w: run %s not admitted: %s", ErrRunAdmissionDeferred, event.RunID, reason)
 		}
@@ -528,6 +528,19 @@ func isRunSuspension(err error) bool {
 	}
 	var suspension runSuspension
 	return errors.As(err, &suspension) && suspension.RunSuspended()
+}
+
+// Explicitly NAK transient pre-execution errors before the asynchronous
+// JetStream subscription can automatically acknowledge the delivery.
+func deferRunAdmission(msg *nats.Msg, delay time.Duration) error {
+	if msg == nil || msg.Reply == "" {
+		return nil
+	}
+	err := msg.NakWithDelay(delay)
+	if errors.Is(err, nats.ErrMsgNotBound) || errors.Is(err, nats.ErrMsgNoReply) {
+		return nil
+	}
+	return err
 }
 
 func ackMessage(msg *nats.Msg) error {
