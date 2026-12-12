@@ -17,6 +17,10 @@ type runtimeAttacher interface {
 }
 
 func (r *Runner) runtimeProviderForWorkspace(ctx context.Context, workspace *models.Workspace) (runtimes.Provider, string, error) {
+	if _, admittedWorkspace, scoped := runtimes.LocalWorkspaceAdmission(ctx); scoped &&
+		(workspace == nil || workspace.ID != admittedWorkspace || workspace.RuntimeProvider != "local" || workspace.DeletedAt != nil) {
+		return nil, "", fmt.Errorf("workspace does not match admitted local execution scope")
+	}
 	if workspace == nil {
 		return nil, "", nil
 	}

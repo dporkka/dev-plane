@@ -53,9 +53,11 @@ func TestBoundRedemptionPostgresLocalExecution(t *testing.T) {
 		t.Fatal("wrong lease fixture database")
 	}
 	_, e = d.ExecContext(ctx, `CREATE TEMP TABLE tasks(id TEXT PRIMARY KEY,repository_id TEXT,deleted_at TIMESTAMPTZ);
- CREATE TEMP TABLE agent_runs(id TEXT PRIMARY KEY,task_id TEXT,status TEXT,metadata TEXT,execution_lease_token TEXT,execution_lease_expires_at TIMESTAMPTZ,execution_heartbeat_at TIMESTAMPTZ,recovery_review_required_at TIMESTAMPTZ);
+ CREATE TEMP TABLE workspaces(id TEXT PRIMARY KEY,runtime_provider TEXT,deleted_at TIMESTAMPTZ);
+ INSERT INTO workspaces VALUES('workspace-1','local',NULL);
+ CREATE TEMP TABLE agent_runs(id TEXT PRIMARY KEY,task_id TEXT,workspace_id TEXT,status TEXT,metadata JSONB,execution_lease_token TEXT,execution_lease_expires_at TIMESTAMPTZ,execution_heartbeat_at TIMESTAMPTZ,recovery_review_required_at TIMESTAMPTZ);
  INSERT INTO tasks VALUES('task','repo',NULL);
- INSERT INTO agent_runs(id,task_id,status,metadata) VALUES('run-1','task','queued','{}')`)
+ INSERT INTO agent_runs(id,task_id,workspace_id,status,metadata) VALUES('run-1','task','workspace-1','queued','{}')`)
 	if e != nil {
 		t.Fatal(e)
 	}

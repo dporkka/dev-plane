@@ -124,6 +124,11 @@ func (r *Runner) Run(ctx context.Context, runID string) error {
 		return r.failRun(ctx, runID, fmt.Sprintf("load workspace: %v", err))
 	}
 
+	if admittedRun, admittedWorkspace, scoped := runtimes.LocalWorkspaceAdmission(ctx); scoped &&
+		(admittedRun != runID || workspace == nil || workspace.ID != admittedWorkspace || workspace.RuntimeProvider != "local" || workspace.DeletedAt != nil) {
+		return errors.New("workspace does not match admitted local execution scope")
+	}
+
 	// 3. Determine workspace execution target
 	workspacePath := r.getWorkspacePath(workspace)
 	runtimeProvider, _, runtimeErr := r.runtimeProviderForWorkspace(ctx, workspace)

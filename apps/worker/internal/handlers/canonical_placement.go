@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-dev-control-plane/runtimes"
 	"github.com/nats-io/nats.go"
 )
 
@@ -257,13 +258,33 @@ func (p *CanonicalRunPlacement) record(ctx context.Context, runID, token string,
 	return nil
 }
 
-func (p *CanonicalRunPlacement) requireOwnedRun(ctx context.Context, runID, token string) error {
-	var owned int
-	if err := p.db.QueryRowContext(ctx, `SELECT 1 FROM agent_runs WHERE id=$1 AND execution_lease_token=$2
- AND execution_lease_expires_at>$3 AND recovery_review_required_at IS NULL AND status IN ('queued','admitting')`, runID, token, time.Now().UTC()).Scan(&owned); err != nil {
-		return fmt.Errorf("execution lease unavailable before placement launch: %w", err)
+func (p *CanonicalRunPlacement) requireOwnedRun(ctx context.Context, runID, token string) (string, error) {
+	var workspaceID string
+	if err := p.db.QueryRowContext(ctx, `SELECT w.id FROM agent_runs ar JOIN workspaces w ON w.id=ar.workspace_id
+ WHERE ar.id=$1 AND ar.execution_lease_token=$2 AND ar.execution_lease_expires_at>$3
+ AND ar.recovery_review_required_at IS NULL AND ar.status IN ('queued','admitting')
+ AND w.runtime_provider='local' AND w.deleted_at IS NULL`, runID, token, time.Now().UTC()).Scan(&workspaceID); err != nil {
+		return "", fmt.Errorf("owned local workspace unavailable before placement launch: %w", err)
 	}
-	return ctx.Err()
+	if workspaceID == "" {
+		return "", errors.New("missing local workspace identity")
+	}
+	return workspaceID, ctx.Err()
+}
+
+// Two sequential RPCs may each take placementCallTimeout. Keep additional
+// headroom, and never renew or launch against an already unsafe tenure.
+const placementRenewMargin = 2*placementCallTimeout + 2*time.Second
+
+func placementRenewDelay(now time.Time, expiresAtMS uint64) (time.Duration, error) {
+	if expiresAtMS > uint64(1<<63-1) {
+		return 0, errors.New("invalid reservation expiry")
+	}
+	remaining := time.UnixMilli(int64(expiresAtMS)).Sub(now)
+	if remaining <= placementRenewMargin {
+		return 0, errors.New("insufficient placement reservation lifetime")
+	}
+	return min(placementRenewEvery, remaining-placementRenewMargin), nil
 }
 
 // Execute is only called within RunLeaseManager's owned context. It never
@@ -275,7 +296,8 @@ func (p *CanonicalRunPlacement) Execute(ctx context.Context, runID string, execu
 	if p == nil || p.requester == nil || p.db == nil || !p.config.valid() || runID == "" || token == "" || execute == nil {
 		return errors.New("canonical placement requires an owned execution lease")
 	}
-	if err := p.requireOwnedRun(ctx, runID, token); err != nil {
+	workspaceID, err := p.requireOwnedRun(ctx, runID, token)
+	if err != nil {
 		return err
 	}
 	req := p.request(runID, token)
@@ -291,26 +313,59 @@ func (p *CanonicalRunPlacement) Execute(ctx context.Context, runID string, execu
 	if err := p.validate(ctx, f); err != nil {
 		return err
 	}
-	if err := p.requireOwnedRun(ctx, runID, token); err != nil {
+	currentWorkspace, err := p.requireOwnedRun(ctx, runID, token)
+	if err != nil {
 		return err
 	}
+	if currentWorkspace != workspaceID {
+		return errors.New("local workspace changed during placement admission")
+	}
+	delay, err := placementRenewDelay(time.Now(), r.ExpiresAtMS)
+	if err != nil {
+		return err
+	}
+	ctx = runtimes.WithLocalWorkspaceAdmission(ctx, runID, workspaceID)
 	runCtx, cancel := context.WithCancel(context.WithValue(ctx, boundPlacementKey{}, boundPlacementContext{owner: p, fence: f}))
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		ticker := time.NewTicker(placementRenewEvery)
-		defer ticker.Stop()
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		expiry := r.ExpiresAtMS
 		for {
 			select {
 			case <-runCtx.Done():
 				done <- nil
 				return
-			case <-ticker.C:
-				if _, err := p.acquire(runCtx, req, &f); err != nil {
+			case <-timer.C:
+				// Bound both renewal and validation by the old authoritative
+				// expiry, even if the broker returns a successor response late.
+				deadline := time.UnixMilli(int64(expiry)).Add(-time.Second)
+				if !time.Now().Before(deadline) {
+					cancel()
+					done <- errors.New("placement renewal deadline elapsed")
+					return
+				}
+				renewCtx, stop := context.WithDeadline(runCtx, deadline)
+				renewed, err := p.acquire(renewCtx, req, &f)
+				expired := renewCtx.Err()
+				stop()
+				if err == nil {
+					err = expired
+				}
+				if err != nil {
 					cancel()
 					done <- err
 					return
 				}
+				expiry = renewed.ExpiresAtMS
+				next, err := placementRenewDelay(time.Now(), expiry)
+				if err != nil {
+					cancel()
+					done <- err
+					return
+				}
+				timer.Reset(next)
 			}
 		}
 	}()

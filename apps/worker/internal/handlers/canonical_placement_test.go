@@ -84,9 +84,11 @@ func placementDB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	_, err = db.Exec(`CREATE TABLE agent_runs (id TEXT PRIMARY KEY,status TEXT,metadata TEXT,
+	_, err = db.Exec(`CREATE TABLE workspaces(id TEXT PRIMARY KEY,runtime_provider TEXT,deleted_at TIMESTAMP);
+ INSERT INTO workspaces VALUES('workspace-1','local',NULL);
+ CREATE TABLE agent_runs (id TEXT PRIMARY KEY,status TEXT,metadata TEXT,workspace_id TEXT,
  execution_lease_token TEXT,execution_lease_expires_at TIMESTAMP,execution_heartbeat_at TIMESTAMP,recovery_review_required_at TIMESTAMP);
- INSERT INTO agent_runs(id,status,metadata) VALUES('run-1','queued','{"admission":{"policy":"existing"}}');`)
+ INSERT INTO agent_runs(id,status,metadata,workspace_id) VALUES('run-1','queued','{"admission":{"policy":"existing"}}','workspace-1');`)
 	if err != nil {
 		t.Fatal(err)
 	}
