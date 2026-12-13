@@ -19,6 +19,7 @@ type RemoteProvider struct {
 	baseURL   string
 	authToken string
 	client    *http.Client
+	breaker   *CircuitBreaker
 }
 
 // NewRemoteProvider creates a client for the runner service at baseURL.
@@ -29,6 +30,7 @@ func NewRemoteProvider(baseURL, authToken string) *RemoteProvider {
 		baseURL:   baseURL,
 		authToken: authToken,
 		client:    &http.Client{Timeout: 120 * time.Second},
+		breaker:   NewCircuitBreaker(CircuitBreakerConfig{}),
 	}
 }
 
@@ -36,6 +38,28 @@ func NewRemoteProvider(baseURL, authToken string) *RemoteProvider {
 func (p *RemoteProvider) WithHTTPClient(client *http.Client) *RemoteProvider {
 	p.client = client
 	return p
+}
+
+func (p *RemoteProvider) WithCircuitBreaker(breaker *CircuitBreaker) *RemoteProvider {
+	p.breaker = breaker
+	return p
+}
+
+func (p *RemoteProvider) do(req *http.Request) (*http.Response, error) {
+	if err := p.breaker.Before(); err != nil {
+		return nil, err
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		p.breaker.RecordFailure()
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		p.breaker.RecordFailure()
+	} else {
+		p.breaker.RecordSuccess()
+	}
+	return resp, nil
 }
 
 func (p *RemoteProvider) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
@@ -62,11 +86,11 @@ func (p *RemoteProvider) CreateWorkspace(ctx context.Context, req CreateRequest)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("create workspace request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusCreated {
 		return nil, p.readError(resp)
@@ -87,11 +111,11 @@ func (p *RemoteProvider) DestroyWorkspace(ctx context.Context, sessionID string)
 		return err
 	}
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return fmt.Errorf("destroy workspace request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return p.readError(resp)
@@ -113,11 +137,11 @@ func (p *RemoteProvider) ExecuteCommand(ctx context.Context, sessionID string, c
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("execute command request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, p.readError(resp)
@@ -138,11 +162,11 @@ func (p *RemoteProvider) ReadFile(ctx context.Context, sessionID, filePath strin
 		return nil, err
 	}
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("read file request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrSessionNotFound
@@ -163,11 +187,11 @@ func (p *RemoteProvider) WriteFile(ctx context.Context, sessionID, filePath stri
 	}
 	httpReq.Header.Set("Content-Type", "application/octet-stream")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return fmt.Errorf("write file request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrSessionNotFound
@@ -186,11 +210,11 @@ func (p *RemoteProvider) ApplyPatch(ctx context.Context, sessionID, patch string
 		return err
 	}
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return fmt.Errorf("apply patch request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrSessionNotFound
@@ -209,11 +233,11 @@ func (p *RemoteProvider) Snapshot(ctx context.Context, sessionID string) (*Snaps
 		return nil, err
 	}
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrSessionNotFound
@@ -243,11 +267,11 @@ func (p *RemoteProvider) Restore(ctx context.Context, sessionID string, snap *Sn
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return fmt.Errorf("restore request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrSessionNotFound
@@ -266,11 +290,11 @@ func (p *RemoteProvider) GetStatus(ctx context.Context, sessionID string) (*Sess
 		return nil, err
 	}
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("status request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrSessionNotFound
@@ -300,24 +324,24 @@ func (p *RemoteProvider) StreamLogs(ctx context.Context, sessionID string) (<-ch
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := p.client.Do(req)
+	resp, err := p.do(req) //nolint:bodyclose // Stream goroutine owns and closes the response body.
 	if err != nil {
 		return nil, fmt.Errorf("stream logs request: %w", err)
 	}
 
 	if resp.StatusCode == http.StatusNotFound {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, ErrSessionNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		return nil, p.readError(resp)
 	}
 
 	out := make(chan LogLine)
 	go func() {
 		defer close(out)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		reader := bufio.NewReader(resp.Body)
 		for {

@@ -304,7 +304,7 @@ func TestSchedulerAdmissionClaimsQueuedRun(t *testing.T) {
 	insertSchedulerTask(t, db, "task-a", "run-a", "queued", `{}`)
 
 	admission := NewSchedulerAdmission(db, SchedulerCapacity{MaxParallel: 1, CPU: 1, MemoryMB: 512})
-	claimed, err := admission.claimRun(context.Background(), "run-a")
+	claimed, _, err := admission.claimRunWithLimits(context.Background(), "run-a")
 	if err != nil {
 		t.Fatalf("claimRun() error: %v", err)
 	}
@@ -886,4 +886,48 @@ func insertHandoffFixture(t *testing.T, db *sql.DB, id, runID, toAgent string) {
 
 func contains(value, substr string) bool {
 	return strings.Contains(value, substr)
+}
+
+func TestSchedulerAdmissionRejectsDuplicateTaskRun(t *testing.T) {
+	db := setupSchedulerAdmissionDB(t)
+	defer db.Close()
+	insertSchedulerTask(t, db, "task-a", "run-a", "queued", "{}")
+	if _, err := db.Exec("INSERT INTO agent_runs (id,task_id,status) VALUES ('run-b','task-a','queued')"); err != nil {
+		t.Fatal(err)
+	}
+	admission := NewSchedulerAdmission(db, SchedulerCapacity{MaxParallel: 4, CPU: 8, MemoryMB: 8192})
+	first, err := admission.AdmitRun(context.Background(), "run-a", "task-a")
+	if err != nil || !first.Allowed {
+		t.Fatalf("first: %#v %v", first, err)
+	}
+	second, err := admission.AdmitRun(context.Background(), "run-b", "task-a")
+	if err != nil || second.Allowed || second.Reason != "task-already-active" {
+		t.Fatalf("duplicate: %#v %v", second, err)
+	}
+	var status string
+	if err := db.QueryRow("SELECT status FROM agent_runs WHERE id='run-b'").Scan(&status); err != nil || status != "queued" {
+		t.Fatalf("duplicate status=%s err=%v", status, err)
+	}
+}
+
+func TestSchedulerAdmissionRepositoryCapIncludesLegacyAndOtherProjects(t *testing.T) {
+	db := setupSchedulerAdmissionDB(t)
+	defer db.Close()
+	insertSchedulerTask(t, db, "task-a", "run-a", "running", "{}")
+	insertSchedulerTask(t, db, "task-b", "run-b", "queued", "{}")
+	if _, err := db.Exec("UPDATE tasks SET project_id='project-2' WHERE id='task-b'"); err != nil {
+		t.Fatal(err)
+	}
+	admission := NewSchedulerAdmission(db, SchedulerCapacity{MaxParallel: 1, CPU: 8, MemoryMB: 8192})
+	decision, err := admission.AdmitRun(context.Background(), "run-b", "task-b")
+	if err != nil || decision.Allowed || decision.Reason != "repository-parallel-capacity" {
+		t.Fatalf("cap: %#v %v", decision, err)
+	}
+	if _, err := db.Exec("UPDATE tasks SET repository_id='repo-2' WHERE id='task-b'"); err != nil {
+		t.Fatal(err)
+	}
+	decision, err = admission.AdmitRun(context.Background(), "run-b", "task-b")
+	if err != nil || !decision.Allowed {
+		t.Fatalf("other repository: %#v %v", decision, err)
+	}
 }
