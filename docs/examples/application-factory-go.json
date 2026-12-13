@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "inventory-demo",
+  "backend": "go",
+  "ui": "none",
+  "database": "postgres",
+  "deployment": "local"
+}

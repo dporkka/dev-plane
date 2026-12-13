@@ -1,0 +1,25 @@
+package main
+
+import (
+ "embed"
+ "net/http"
+)
+
+//go:embed web/index.html web/syntyr.css
+var uiAssets embed.FS
+
+func registerUI(mux *http.ServeMux) {
+ serve:=func(name,contentType string) http.HandlerFunc {
+  return func(w http.ResponseWriter,r *http.Request) {
+   data,err:=uiAssets.ReadFile(name)
+   if err!=nil {http.Error(w,"asset unavailable",http.StatusInternalServerError);return}
+   w.Header().Set("Content-Type",contentType)
+   w.Header().Set("X-Content-Type-Options","nosniff")
+   w.Header().Set("Content-Security-Policy","default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+   w.Header().Set("Cache-Control","no-cache")
+   if r.Method!=http.MethodHead {_,_=w.Write(data)}
+  }
+ }
+ mux.HandleFunc("GET /{$}",serve("web/index.html","text/html; charset=utf-8"))
+ mux.HandleFunc("GET /assets/syntyr.css",serve("web/syntyr.css","text/css; charset=utf-8"))
+}

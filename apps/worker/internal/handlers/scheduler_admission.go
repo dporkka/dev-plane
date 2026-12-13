@@ -111,12 +111,12 @@ func (a *SchedulerAdmission) AdmitRun(ctx context.Context, runID, taskID string)
 
 	// Claim before budget admission so concurrent candidates are visible as
 	// "admitting" to project-level concurrency accounting.
-	claimed, err := a.claimRun(ctx, runID)
+	claimed, denyReason, err := a.claimRunWithLimits(ctx, runID)
 	if err != nil {
 		return RunAdmissionDecision{}, err
 	}
 	if !claimed {
-		return RunAdmissionDecision{Allowed: false, Reason: "run-already-claimed"}, nil
+		return RunAdmissionDecision{Allowed: false, Reason: denyReason}, nil
 	}
 	keepClaim := false
 	defer func() {
@@ -140,7 +140,7 @@ func (a *SchedulerAdmission) AdmitRun(ctx context.Context, runID, taskID string)
 	}
 
 	// Legacy tasks without scheduler metadata/specs still receive atomic
-	// duplicate suppression and budget admission, but bypass ownership/resource
+	// task deduplication, repository concurrency and budget admission, but bypass ownership/resource
 	// scheduling until they opt into scheduler ownership.
 	if config == nil {
 		keepClaim = true
@@ -202,26 +202,58 @@ func (a *SchedulerAdmission) AdmitRun(ctx context.Context, runID, taskID string)
 	return RunAdmissionDecision{Allowed: false, Reason: "resource-capacity"}, nil
 }
 
-func (a *SchedulerAdmission) claimRun(ctx context.Context, runID string) (bool, error) {
+func (a *SchedulerAdmission) claimRunWithLimits(ctx context.Context, runID string) (bool, string, error) {
+	// Serializable predicate reads and the status update form one transaction.
+	// Concurrent admissions may conflict and must retry; they cannot both commit
+	// after observing the same free repository slot or inactive task.
+	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return false, "", fmt.Errorf("begin scheduler claim: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var taskID, repositoryID string
+	err = tx.QueryRowContext(ctx, `
+  SELECT ar.task_id, t.repository_id FROM agent_runs ar
+  JOIN tasks t ON t.id = ar.task_id WHERE ar.id = $1 AND t.deleted_at IS NULL
+ `, runID).Scan(&taskID, &repositoryID)
+	if err != nil {
+		return false, "", fmt.Errorf("load scheduler claim identity: %w", err)
+	}
+	var sameTask, repositoryActive int
+	err = tx.QueryRowContext(ctx, `
+  SELECT COALESCE(SUM(CASE WHEN ar.task_id = $1 THEN 1 ELSE 0 END),0), COUNT(*)
+  FROM agent_runs ar JOIN tasks t ON t.id = ar.task_id
+  WHERE t.repository_id = $2 AND ar.id <> $3 AND ar.status IN ('admitting','running')
+ `, taskID, repositoryID, runID).Scan(&sameTask, &repositoryActive)
+	if err != nil {
+		return false, "", fmt.Errorf("load scheduler claim limits: %w", err)
+	}
+	if sameTask > 0 {
+		return false, "task-already-active", nil
+	}
+	if repositoryActive >= a.capacity.MaxParallel {
+		return false, "repository-parallel-capacity", nil
+	}
 	now := time.Now().UTC()
 	staleBefore := now.Add(-schedulerAdmissionClaimTTL)
-	result, err := a.db.ExecContext(ctx, `
-		UPDATE agent_runs
-		SET status = 'admitting', updated_at = $1
-		WHERE id = $2
-		  AND (
-			status = 'queued'
-			OR (status = 'admitting' AND updated_at < $3)
-		  )
-	`, now, runID, staleBefore)
+	result, err := tx.ExecContext(ctx, `
+  UPDATE agent_runs SET status = 'admitting', updated_at = $1
+  WHERE id = $2 AND (status = 'queued' OR (status = 'admitting' AND updated_at < $3))
+ `, now, runID, staleBefore)
 	if err != nil {
-		return false, fmt.Errorf("claim scheduler run %s: %w", runID, err)
+		return false, "", fmt.Errorf("claim scheduler run %s: %w", runID, err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("check scheduler claim %s: %w", runID, err)
+		return false, "", fmt.Errorf("check scheduler claim %s: %w", runID, err)
 	}
-	return rows == 1, nil
+	if rows != 1 {
+		return false, "run-already-claimed", nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, "", fmt.Errorf("commit scheduler claim: %w", err)
+	}
+	return true, "", nil
 }
 
 func (a *SchedulerAdmission) ReleaseRun(ctx context.Context, runID string) error {
@@ -314,14 +346,12 @@ func (a *SchedulerAdmission) loadRunningClaims(ctx context.Context, candidate sc
 	for rows.Next() {
 		var claim rawClaim
 		if err := rows.Scan(&claim.id, &claim.metadata); err != nil {
-			rows.Close()
-			return nil, false, fmt.Errorf("scan running scheduler claim: %w", err)
+			return nil, false, fmt.Errorf("scan running scheduler claim: %w", errors.Join(err, rows.Close()))
 		}
 		rawClaims = append(rawClaims, claim)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, false, fmt.Errorf("iterate running scheduler claims: %w", err)
+		return nil, false, fmt.Errorf("iterate running scheduler claims: %w", errors.Join(err, rows.Close()))
 	}
 	if err := rows.Close(); err != nil {
 		return nil, false, fmt.Errorf("close running scheduler claims: %w", err)
@@ -422,16 +452,4 @@ func applySchedulerDefaults(config *schedulerConfig) {
 	if config.MemoryMB <= 0 {
 		config.MemoryMB = 1024
 	}
-}
-
-func parseSchedulerCapacity(maxParallel int, cpu float64, memoryMB int) SchedulerCapacity {
-	return SchedulerCapacity{
-		MaxParallel: maxParallel,
-		CPU:         cpu,
-		MemoryMB:    memoryMB,
-	}
-}
-
-func schedulerReason(reason string) string {
-	return strings.TrimSpace(reason)
 }

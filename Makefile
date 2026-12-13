@@ -44,7 +44,10 @@ BIN_DIR          := ./bin
 DOCKER_COMPOSE   := $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 
 # Derive Go modules from the workspace; fall back to explicit lists if introspection fails.
+# Explicit command-line lists are authoritative, including an intentionally empty list.
+ifneq ($(origin GO_PACKAGES):$(origin GO_APPS),command line:command line)
 GO_MODULES       := $(shell go list -f '{{.Dir}}' -m all 2>/dev/null | sed -n 's|$(CURDIR)/||p' | grep -E '^(packages|apps)/')
+endif
 GO_PACKAGES      := $(filter packages/%,$(GO_MODULES))
 GO_APPS          := $(filter apps/%,$(GO_MODULES))
 
@@ -104,7 +107,7 @@ endif
 
 dev-worker: ## Start Go worker service
 	@echo "$(BLUE)[worker]$(RESET) Starting Go worker..."
-	cd apps/worker && go run cmd/worker/main.go
+	cd apps/worker && go run ./cmd/worker
 
 dev-runner: ## Start Go runner (runtime) service
 	@echo "$(BLUE)[runner]$(RESET) Starting Go runner service on port $(RUNNER_PORT)..."
@@ -318,7 +321,7 @@ build-cli: ## Build CLI binary --> bin/dev-plane
 build-worker: ## Build worker binary --> bin/worker
 	@echo "$(BLUE)[build]$(RESET) Building worker..."
 	@mkdir -p $(BIN_DIR)
-	cd apps/worker && go build -ldflags="-s -w" -o ../../$(BIN_DIR)/worker cmd/worker/main.go
+	cd apps/worker && go build -ldflags="-s -w" -o ../../$(BIN_DIR)/worker ./cmd/worker
 	@echo "$(GREEN)Worker binary: $(BIN_DIR)/worker$(RESET)"
 
 build-runner: ## Build runner binary --> bin/runner
