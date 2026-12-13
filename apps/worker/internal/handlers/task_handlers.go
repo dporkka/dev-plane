@@ -8,6 +8,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/ai-dev-control-plane/events"
+	"github.com/ai-dev-control-plane/models"
 	"github.com/ai-dev-control-plane/runtimes"
 )
 
@@ -77,6 +79,16 @@ func (h *TaskHandler) HandleTaskCreated(msg *nats.Msg) error {
 // 1. Create workspace for the task
 // 2. Start agent run in the workspace
 func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
+	return h.HandleTaskApprovedContext(context.Background(), msg)
+}
+
+// HandleTaskApprovedContext cancels provisioning on controlled shutdown.
+// Once a claim exists, transactional settlement and cleanup must finish.
+func (h *TaskHandler) HandleTaskApprovedContext(ctx context.Context, msg *nats.Msg) (retErr error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	var event events.TaskEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
 		return fmt.Errorf("unmarshal task event: %w", err)
@@ -84,7 +96,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 
 	h.logger.Info("handling task approved", "task_id", event.TaskID)
 
-	if resumed, err := h.publishExistingQueuedRun(context.Background(), event.TaskID); err != nil {
+	if resumed, err := h.publishExistingQueuedRun(ctx, event.TaskID); err != nil {
 		return err
 	} else if resumed {
 		return ackMessage(msg)
@@ -103,7 +115,7 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		CloneURL      string
 		DefaultBranch string
 	}
-	err = h.db.QueryRow(`
+	err = h.db.QueryRowContext(ctx, `
 		SELECT t.id, t.repository_id, t.target_branch, r.clone_url, r.default_branch
 		FROM tasks t
 		JOIN repositories r ON r.id = t.repository_id
@@ -117,6 +129,9 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	}
 
 	now := time.Now().UTC()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	claimed, err := h.claimApprovedTaskForInitialRun(context.Background(), task.ID, now)
 	if err != nil {
 		return err
@@ -130,22 +145,75 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 		if releaseClaim {
 			if releaseErr := h.releaseInitialRunClaim(context.Background(), task.ID); releaseErr != nil {
 				h.logger.Error("failed to release initial run claim", "task_id", task.ID, "error", releaseErr)
+				retErr = errors.Join(retErr, releaseErr)
 			}
 		}
 	}()
 
-	// Create workspace only after winning the atomic initial-run claim.
-	workspaceID := uuid.New().String()
-	workspace, err := h.provisionWorkspace(context.Background(), approvedTask{
+	// Allocate stable identities before provisioning so retries can carry the same
+	// run/workspace identity into the runtime boundary.
+	runID, workspaceID := initialRunIdentity(task.ID)
+	workspace, err := h.provisionWorkspace(ctx, approvedTask{
 		ID:            task.ID,
 		RepositoryID:  task.RepositoryID,
 		TargetBranch:  task.TargetBranch,
 		CloneURL:      task.CloneURL,
 		DefaultBranch: task.DefaultBranch,
 		WorkspaceID:   workspaceID,
+		RunID:         runID,
 	}, now)
 	if err != nil {
 		return fmt.Errorf("provision workspace runtime: %w", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		return err
+	}
+
+	baseSHA, err := h.workspaceBaseRevision(ctx, workspace)
+	if err != nil {
+		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		return fmt.Errorf("resolve workspace base revision: %w", err)
+	}
+
+	runMetadata, err = bindRunManifest(runMetadata, models.RunManifestInput{
+		RunID:           runID,
+		TaskID:          task.ID,
+		RepositoryID:    task.RepositoryID,
+		BaseSHA:         baseSHA,
+		AgentRole:       models.AgentRoleImplementer,
+		ExecutionClass:  "standard",
+		RuntimeProvider: workspace.RuntimeProvider,
+		Resources: models.RunResourceLimits{
+			CPUMillis:       defaultWorkspaceCPUMillis,
+			MemoryMB:        defaultWorkspaceMemoryMB,
+			DiskMB:          defaultWorkspaceDiskMB,
+			WallTimeSeconds: defaultWorkspaceWallTimeSeconds,
+		},
+		Authority: models.RunAuthority{
+			Network: false,
+			Operations: []string{
+				"read_file",
+				"write_file",
+				"search_files",
+				"apply_patch",
+				"run_command",
+				"list_directory",
+				"inspect_repo",
+				"get_git_diff",
+				"create_commit",
+			},
+		},
+	})
+	if err != nil {
+		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		return fmt.Errorf("build run manifest: %w", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		h.cleanupProvisionedWorkspace(context.Background(), workspace)
+		return err
 	}
 
 	tx, err := h.db.BeginTx(context.Background(), nil)
@@ -197,7 +265,6 @@ func (h *TaskHandler) HandleTaskApproved(msg *nats.Msg) error {
 	}
 
 	// Create agent run and preserve the approval-time admission evidence.
-	runID := uuid.New().String()
 	_, err = tx.Exec(`
 		INSERT INTO agent_runs (
 			id, task_id, workspace_id, agent_role, model, provider,
@@ -238,7 +305,15 @@ type approvedTask struct {
 	CloneURL      string
 	DefaultBranch string
 	WorkspaceID   string
+	RunID         string
 }
+
+const (
+	defaultWorkspaceCPUMillis       = 2000
+	defaultWorkspaceMemoryMB        = 4096
+	defaultWorkspaceDiskMB          = 10240
+	defaultWorkspaceWallTimeSeconds = 1800
+)
 
 type provisionedWorkspace struct {
 	Name             string
@@ -298,7 +373,7 @@ func (h *TaskHandler) provisionWorkspace(ctx context.Context, task approvedTask,
 	if baseBranch == "" {
 		baseBranch = "main"
 	}
-	branchName := fmt.Sprintf("agent/%s/%d", shortID(task.ID), now.Unix())
+	branchName := fmt.Sprintf("agent/%s/initial", shortID(task.ID))
 	workspace := provisionedWorkspace{
 		Name:            fmt.Sprintf("workspace-%s", shortID(task.ID)),
 		BranchName:      branchName,
@@ -321,6 +396,20 @@ func (h *TaskHandler) provisionWorkspace(ctx context.Context, task approvedTask,
 		Branch:       branchName,
 		BaseBranch:   baseBranch,
 		WorktreeName: workspace.Name,
+		Limits: runtimes.ResourceLimits{
+			CPUMillis:       defaultWorkspaceCPUMillis,
+			MemoryMB:        defaultWorkspaceMemoryMB,
+			DiskMB:          defaultWorkspaceDiskMB,
+			WallTimeSeconds: defaultWorkspaceWallTimeSeconds,
+		},
+		Capabilities: runtimes.RuntimeCapabilities{
+			Network: false,
+		},
+		Metadata: map[string]string{
+			"dev_plane_task_id": task.ID,
+			"dev_plane_run_id":  task.RunID,
+		},
+		IdempotencyKey: "workspace:" + task.RunID,
 	})
 	if err != nil {
 		return provisionedWorkspace{}, err
@@ -336,6 +425,13 @@ func (h *TaskHandler) provisionWorkspace(ctx context.Context, task approvedTask,
 		workspace.WorktreePath = &session.WorktreePath
 	}
 	return workspace, nil
+}
+
+func initialRunIdentity(taskID string) (runID, workspaceID string) {
+	taskID = strings.TrimSpace(taskID)
+	runID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("dev-plane:initial-run:"+taskID)).String()
+	workspaceID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("dev-plane:initial-workspace:"+taskID)).String()
+	return runID, workspaceID
 }
 
 func shortID(id string) string {
@@ -360,7 +456,7 @@ func approvedTaskRunMetadata(data json.RawMessage) (string, error) {
 	return string(normalized), nil
 }
 
-func (h *TaskHandler) publishExistingQueuedRun(ctx context.Context, taskID string) (bool, error) {
+func (h *TaskHandler) publishExistingQueuedRun(ctx context.Context, taskID string) (resumed bool, retErr error) {
 	if h.db == nil || h.eventBus == nil {
 		return false, nil
 	}
@@ -373,7 +469,11 @@ func (h *TaskHandler) publishExistingQueuedRun(ctx context.Context, taskID strin
 	if err != nil {
 		return false, fmt.Errorf("load existing queued runs: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close queued run rows: %w", err))
+		}
+	}()
 
 	for rows.Next() {
 		var runID, metadata string
@@ -437,4 +537,65 @@ func (h *TaskHandler) publishRunTriggered(ctx context.Context, runID, taskID, ac
 		return fmt.Errorf("publish run triggered: %w", err)
 	}
 	return nil
+}
+
+func (h *TaskHandler) workspaceBaseRevision(ctx context.Context, workspace provisionedWorkspace) (string, error) {
+	if h.runtimeProvider == nil {
+		return "", errors.New("runtime provider is required to resolve base revision")
+	}
+	if workspace.RuntimeSessionID == nil || strings.TrimSpace(*workspace.RuntimeSessionID) == "" {
+		return "", errors.New("runtime session is required to resolve base revision")
+	}
+	result, err := h.runtimeProvider.ExecuteCommand(ctx, *workspace.RuntimeSessionID, runtimes.Command{
+		Args:    []string{"git", "rev-parse", "HEAD"},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		return "", err
+	}
+	if result == nil {
+		return "", errors.New("base revision command returned no result")
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("base revision command failed: %s", strings.TrimSpace(result.Stdout+result.Stderr))
+	}
+	sha := strings.TrimSpace(result.Stdout)
+	if !validGitCommitSHA(sha) {
+		return "", fmt.Errorf("base revision is not a canonical git commit SHA: %q", sha)
+	}
+	return sha, nil
+}
+
+func validGitCommitSHA(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func bindRunManifest(rawMetadata string, input models.RunManifestInput) (string, error) {
+	var metadata map[string]any
+	rawMetadata = strings.TrimSpace(rawMetadata)
+	if rawMetadata == "" {
+		rawMetadata = "{}"
+	}
+	if err := json.Unmarshal([]byte(rawMetadata), &metadata); err != nil {
+		return "", fmt.Errorf("decode run metadata: %w", err)
+	}
+	manifest, err := models.NewRunManifest(input)
+	if err != nil {
+		return "", err
+	}
+	if err := manifest.VerifyDigest(); err != nil {
+		return "", err
+	}
+	metadata["run_manifest"] = manifest
+	metadata["run_manifest_digest"] = manifest.Digest
+	normalized, err := json.Marshal(metadata)
+	if err != nil {
+		return "", fmt.Errorf("encode run metadata: %w", err)
+	}
+	return string(normalized), nil
 }
