@@ -234,6 +234,7 @@ func (s *Server) routes() {
 
 			// Dashboard
 			r.Get("/organizations/{orgID}/dashboard", h.GetDashboard)
+			r.Get("/organizations/{orgID}/model-usage", h.GetModelUsage)
 
 			// Integrations
 			r.Get("/integrations/providers", h.ListIntegrationProviders)

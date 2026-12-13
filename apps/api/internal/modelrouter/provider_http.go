@@ -34,17 +34,16 @@ func callOpenAICompatible(ctx context.Context, client *http.Client, baseURL, api
 	}
 
 	var out struct {
-		Choices []struct {
+		ID       string `json:"id"`
+		Model    string `json:"model"`
+		Provider string `json:"provider"`
+		Choices  []struct {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
-		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			TotalTokens      int `json:"total_tokens"`
-		} `json:"usage"`
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := postJSON(ctx, client, strings.TrimRight(baseURL, "/")+"/chat/completions", apiKey, "", body, &out); err != nil {
 		return nil, fmt.Errorf("%s chat completion: %w", providerName, err)
@@ -52,9 +51,35 @@ func callOpenAICompatible(ctx context.Context, client *http.Client, baseURL, api
 	if len(out.Choices) == 0 {
 		return nil, fmt.Errorf("%s chat completion: response contained no choices", providerName)
 	}
-	prompt, completion, total := normalizeUsage(out.Usage.PromptTokens, out.Usage.CompletionTokens, out.Usage.TotalTokens)
+	reported, status := parseReportedOpenAIUsage(out.Usage)
+	var prompt, completion, total int
+	if reported != nil {
+		if reported.InputTokens != nil {
+			prompt = *reported.InputTokens
+		}
+		if reported.OutputTokens != nil {
+			completion = *reported.OutputTokens
+		}
+		if reported.TotalTokens != nil {
+			total = *reported.TotalTokens
+		}
+	}
+	// Preserve the established legacy estimate; never treat it as a
+	// provider-confirmed cost or silently reprice a different actual model.
+	actualProvider := providerName
+	if providerName == "bifrost" {
+		actualProvider = strings.TrimSpace(out.Provider)
+	}
+
 	return &CallResult{
-		Content:          out.Choices[0].Message.Content,
+		Content:           out.Choices[0].Message.Content,
+		RequestedModel:    model,
+		ReportedModel:     strings.TrimSpace(out.Model),
+		ReportedProvider:  actualProvider,
+		ProviderRequestID: strings.TrimSpace(out.ID),
+		ReportedUsage:     reported,
+		UsageStatus:       status,
+
 		PromptTokens:     prompt,
 		CompletionTokens: completion,
 		TotalTokens:      total,
