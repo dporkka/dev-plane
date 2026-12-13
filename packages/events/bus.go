@@ -1,6 +1,7 @@
 package events
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -20,10 +21,11 @@ const (
 // Bus wraps a NATS connection and JetStream context to provide
 // typed stream management, publishing, and subscription.
 type Bus struct {
-	nc      *nats.Conn
-	js      nats.JetStreamContext
-	streams map[string]nats.StreamConfig
-	mu      sync.RWMutex
+	nc       *nats.Conn
+	js       nats.JetStreamContext
+	streams  map[string]nats.StreamConfig
+	identity *BrokerIdentity
+	mu       sync.RWMutex
 }
 
 // New connects to NATS at the given URL and creates a JetStream context.
@@ -121,6 +123,43 @@ func (b *Bus) Subscribe(subject string, handler nats.MsgHandler) (*nats.Subscrip
 	sub, err := b.js.Subscribe(subject, handler, nats.Durable(durableName))
 	if err != nil {
 		return nil, fmt.Errorf("subscribe to %q: %w", subject, err)
+	}
+	return sub, nil
+}
+
+// SubscribeManual preserves the existing durable name while disabling the
+// client's automatic acknowledgement. The callback must explicitly dispose
+// each message.
+func (b *Bus) SubscribeManual(subject string, handler nats.MsgHandler) (*nats.Subscription, error) {
+	// Only the task consumer has been qualified for manual disposition.
+	if subject != "tasks.*" {
+		return nil, errors.New("manual subscription scope not qualified")
+	}
+	const durableName = "tasks_star"
+	info, err := b.js.ConsumerInfo(StreamTasks, durableName)
+	if errors.Is(err, nats.ErrConsumerNotFound) {
+		info, err = b.js.AddConsumer(StreamTasks, &nats.ConsumerConfig{
+			Durable: durableName, DeliverSubject: nats.NewInbox(), FilterSubject: subject,
+			AckPolicy: nats.AckExplicitPolicy, DeliverPolicy: nats.DeliverAllPolicy, MaxDeliver: -1,
+		})
+		if err != nil {
+			info, err = b.js.ConsumerInfo(StreamTasks, durableName)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect task durable: %w", err)
+	}
+	cfg := info.Config
+	if cfg.Durable != durableName || cfg.FilterSubject != subject || len(cfg.FilterSubjects) != 0 ||
+		cfg.AckPolicy != nats.AckExplicitPolicy || cfg.DeliverSubject == "" || cfg.DeliverGroup != "" ||
+		cfg.MaxDeliver != -1 || cfg.InactiveThreshold != 0 {
+		return nil, errors.New("existing task durable has incompatible disposition policy")
+	}
+	// Binding rather than creating through Subscribe prevents the client from
+	// deleting the durable on Unsubscribe/Drain. Never replace existing state.
+	sub, err := b.js.Subscribe(subject, handler, nats.Bind(StreamTasks, durableName), nats.ManualAck())
+	if err != nil {
+		return nil, fmt.Errorf("manual subscribe to %q: %w", subject, err)
 	}
 	return sub, nil
 }
