@@ -411,6 +411,16 @@ func setupRunnerOrchestrationDB(t *testing.T) *sql.DB {
 			cost REAL NOT NULL DEFAULT 0,
 			latency_ms INTEGER DEFAULT 0,
 			success BOOLEAN NOT NULL DEFAULT true,
+			requested_model TEXT,
+			reported_model TEXT,
+			reported_provider TEXT,
+			provider_request_id TEXT,
+			usage_status TEXT NOT NULL DEFAULT 'legacy',
+			reported_input_tokens BIGINT,
+			reported_output_tokens BIGINT,
+			reported_total_tokens BIGINT,
+			cached_input_tokens BIGINT,
+			reasoning_tokens BIGINT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE TABLE agent_messages (

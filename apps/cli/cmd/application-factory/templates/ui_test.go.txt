@@ -1,0 +1,33 @@
+package main
+
+import (
+ "crypto/sha256"
+ "fmt"
+ "net/http"
+ "net/http/httptest"
+ "strings"
+ "testing"
+)
+
+func TestSyntyrRoutes(t *testing.T) {
+ for _,tc:=range []struct{path,media string}{
+  {"/","text/html"},
+  {"/assets/syntyr.css","text/css"},
+ }{
+  w:=httptest.NewRecorder()
+  handler().ServeHTTP(w,httptest.NewRequest(http.MethodGet,tc.path,nil))
+  if w.Code!=200||!strings.HasPrefix(w.Header().Get("Content-Type"),tc.media){t.Fatalf("%s: %d %s",tc.path,w.Code,w.Header())}
+  if w.Header().Get("X-Content-Type-Options")!="nosniff"||!strings.Contains(w.Header().Get("Content-Security-Policy"),"default-src 'none'"){t.Fatal("missing security headers")}
+  if tc.path=="/"{
+   for _,s:=range []string{"{{name}}","/assets/syntyr.css","syn-root","syn-table","disabled"}{if !strings.Contains(w.Body.String(),s){t.Fatalf("missing %s",s)}}
+  }else{
+   if got:=fmt.Sprintf("%x",sha256.Sum256(w.Body.Bytes()));got!="da465516fddf8f9d851738b265c1b55ccba6d53140f146eb19a864bc7dde194d"{t.Fatalf("CSS digest mismatch %s",got)}
+  }
+  head:=httptest.NewRecorder()
+  handler().ServeHTTP(head,httptest.NewRequest(http.MethodHead,tc.path,nil))
+  if head.Code!=200||head.Body.Len()!=0{t.Fatal("incorrect HEAD response")}
+ }
+ for _,p:=range []string{"/web/SYNTYR-LICENSE.txt","/assets/other.css","/unknown"}{
+  w:=httptest.NewRecorder();handler().ServeHTTP(w,httptest.NewRequest(http.MethodGet,p,nil));if w.Code!=404{t.Fatalf("unexpected route %s",p)}
+ }
+}
