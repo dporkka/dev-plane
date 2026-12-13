@@ -1,0 +1,5 @@
+-- Foundation only. Apply explicitly to a disposable database after review.
+CREATE TABLE app_schema_version (
+    version integer PRIMARY KEY CHECK (version > 0)
+);
+INSERT INTO app_schema_version(version) VALUES (1);
