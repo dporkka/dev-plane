@@ -91,7 +91,6 @@ func runWorker() int {
 	}
 
 	logger.Info("starting worker service",
-		"nats_url", *natsURL,
 		"db_driver", detectDriver(*dbURL),
 		"workspace_runtime", *runtimeName,
 	)
@@ -119,7 +118,16 @@ func runWorker() int {
 	logger.Info("database connected")
 
 	// Connect to NATS
-	eventBus, err := events.New(*natsURL)
+	expectedDomain, domainConfigured := os.LookupEnv("NATS_EXPECTED_DOMAIN")
+	if !domainConfigured {
+		logger.Error("NATS_EXPECTED_DOMAIN must be explicitly configured (empty for default domain)")
+		return 1
+	}
+	eventBus, err := events.NewAccountBound(*natsURL, events.BrokerIdentity{
+		Account:   os.Getenv("NATS_EXPECTED_ACCOUNT"),
+		Principal: os.Getenv("NATS_EXPECTED_PRINCIPAL"),
+		Domain:    expectedDomain,
+	})
 	if err != nil {
 		logger.Error("failed to connect to NATS", "error", err)
 		return 1
@@ -130,6 +138,13 @@ func runWorker() int {
 		}
 	}()
 
+	// Bound connections never transparently reconnect to an unchecked account.
+	// A lost broker connection requires process restart and fresh attestation.
+	eventBus.Conn().SetClosedHandler(func(_ *nats.Conn) { stop() })
+	if !eventBus.Conn().IsConnected() {
+		logger.Error("bound NATS connection closed during startup")
+		return 1
+	}
 	if err := eventBus.CreateStreams(); err != nil {
 		logger.Error("failed to create NATS streams", "error", err)
 		return 1
@@ -185,20 +200,11 @@ func runWorker() int {
 	// Set up subscriptions - one per stream to avoid consumer conflicts
 	shutdownCtx := &shutdownContext{logger: logger}
 
-	// tasks.* -> task lifecycle (created, approved)
-	subTasks, err := eventBus.Subscribe("tasks.*", func(msg *nats.Msg) {
-		logger.Debug("received task event", "subject", msg.Subject)
-		switch msg.Subject {
-		case "tasks.created":
-			if err := taskHandler.HandleTaskCreated(msg); err != nil {
-				logger.Error("failed to handle task created", "error", err)
-			}
-		case "tasks.approved":
-			if err := taskHandler.HandleTaskApproved(msg); err != nil {
-				logger.Error("failed to handle task approved", "error", err)
-			}
-		}
-	})
+	// Preserve the existing durable tasks_star consumer, but route all four
+	// handled task subjects here. WorkQueuePolicy rejects overlapping filters.
+	subTasks, err := subscribeTaskEvents(eventBus, logger,
+		taskHandler.HandleTaskCreated, taskHandler.HandleTaskApproved,
+		notificationHandler.HandleTaskCompleted, notificationHandler.HandleTaskFailed)
 	if err != nil {
 		logger.Error("failed to subscribe to tasks.*", "error", err)
 		return 1
@@ -290,33 +296,6 @@ func runWorker() int {
 	shutdownCtx.addSubscription(subApprovalRequested)
 	logger.Info("subscribed to approval.requested")
 
-	// tasks.completed / tasks.failed -> notify integrations
-	subTaskCompleted, err := eventBus.Subscribe("tasks.completed", func(msg *nats.Msg) {
-		logger.Debug("received tasks.completed event")
-		if err := notificationHandler.HandleTaskCompleted(msg); err != nil {
-			logger.Error("failed to handle task completed notification", "error", err)
-		}
-	})
-	if err != nil {
-		logger.Error("failed to subscribe to tasks.completed", "error", err)
-		return 1
-	}
-	shutdownCtx.addSubscription(subTaskCompleted)
-	logger.Info("subscribed to tasks.completed")
-
-	subTaskFailed, err := eventBus.Subscribe("tasks.failed", func(msg *nats.Msg) {
-		logger.Debug("received tasks.failed event")
-		if err := notificationHandler.HandleTaskFailed(msg); err != nil {
-			logger.Error("failed to handle task failed notification", "error", err)
-		}
-	})
-	if err != nil {
-		logger.Error("failed to subscribe to tasks.failed", "error", err)
-		return 1
-	}
-	shutdownCtx.addSubscription(subTaskFailed)
-	logger.Info("subscribed to tasks.failed")
-
 	// Also subscribe to runs.triggered for agent execution
 	subRunTriggered, err := eventBus.Subscribe("runs.triggered", func(msg *nats.Msg) {
 		logger.Debug("received runs.triggered event", "data", string(msg.Data))
@@ -362,6 +341,10 @@ func runWorker() int {
 	logger.Info("shutdown signal received")
 	shutdownCtx.shutdown()
 	stopHealth()
+	if !eventBus.Conn().IsConnected() {
+		logger.Error("bound NATS connection lost; restart requires identity verification")
+		return 1
+	}
 	logger.Info("worker service stopped gracefully")
 	return 0
 }

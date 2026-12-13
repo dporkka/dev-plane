@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/dporkka/syntyr-css",
+  "visibility": "public",
+  "commit": "e0de60adcb8337cfe545d4b2fa9efff9810ae647",
+  "tree": "4b21be4d5d6165a27d3945e83d23280f5862de5c",
+  "package": "@syntyr/css",
+  "version": "0.3.0-alpha.5",
+  "license": "MIT",
+  "export": "dist/syntyr.css",
+  "export_blob": "cd2ae8fc6f63f2bb1070a05d22a8b5d22fb75efe",
+  "export_sha256": "da465516fddf8f9d851738b265c1b55ccba6d53140f146eb19a864bc7dde194d",
+  "license_blob": "cfd8e3864d289b9fedb5ae62ae829c0388614daf",
+  "license_sha256": "42f56369ac06362dbfe433d2d50b178bf74c369a55ea22337ab40fd9433521bf",
+  "package_manifest_blob": "16895d2275ed1c7da983ee2bf308c4d93d3fab14",
+  "package_manifest_sha256": "456b4277147381bf6b5d966be3917f3854bd279453b050910abdc6767a66b74b",
+  "premium_components": false
+}
