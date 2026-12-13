@@ -61,7 +61,10 @@ type RemoteCIRecord struct {
 	Artifacts        []CIArtifact `json:"artifacts,omitempty"`
 }
 
+const SecurityScanReceiptPurpose = "security-scan-v1"
+
 type RemoteCIReceipt struct {
+	Purpose     string         `json:"purpose,omitempty"`
 	Record      RemoteCIRecord `json:"record"`
 	SignerKeyID string         `json:"signer_key_id"`
 	Signature   string         `json:"signature"`
@@ -70,6 +73,7 @@ type RemoteCIReceipt struct {
 // RemoteCIPolicy must be supplied by trusted server-side configuration. Never
 // load its public key, expected digest, or repository from the receipt itself.
 type RemoteCIPolicy struct {
+	Purpose          string
 	Provider         string
 	Repository       string
 	DefinitionSHA256 string
@@ -217,7 +221,8 @@ func remoteCIMessage(r RemoteCIReceipt) ([]byte, error) {
 	data, err := json.Marshal(struct {
 		SignerKeyID string         `json:"signer_key_id"`
 		Record      RemoteCIRecord `json:"record"`
-	}{r.SignerKeyID, r.Record})
+		Purpose     string         `json:"purpose,omitempty"`
+	}{r.SignerKeyID, r.Record, r.Purpose})
 	if err != nil {
 		return nil, err
 	}
@@ -228,13 +233,22 @@ func remoteCIMessage(r RemoteCIReceipt) ([]byte, error) {
 // independently fetched the CI job from an authoritative provider API.
 // Signing an unverified status or webhook does not establish CI trust.
 func SignRemoteCIReceipt(record RemoteCIRecord, keyID string, privateKey ed25519.PrivateKey) (RemoteCIReceipt, error) {
+	return signRemoteCIReceipt(record, keyID, privateKey, "")
+}
+
+// SignSecurityScanCIReceipt is a low-level primitive for the dedicated, guarded
+// scanner attestor. Its private key must not be available to generic CI signers.
+func SignSecurityScanCIReceipt(record RemoteCIRecord, keyID string, privateKey ed25519.PrivateKey) (RemoteCIReceipt, error) {
+	return signRemoteCIReceipt(record, keyID, privateKey, SecurityScanReceiptPurpose)
+}
+func signRemoteCIReceipt(record RemoteCIRecord, keyID string, privateKey ed25519.PrivateKey, purpose string) (RemoteCIReceipt, error) {
 	if err := record.Validate(); err != nil {
 		return RemoteCIReceipt{}, err
 	}
 	if !validateCIName(keyID) || len(privateKey) != ed25519.PrivateKeySize {
 		return RemoteCIReceipt{}, errors.New("valid attestor key and key ID are required")
 	}
-	r := RemoteCIReceipt{Record: record, SignerKeyID: keyID}
+	r := RemoteCIReceipt{Record: record, SignerKeyID: keyID, Purpose: purpose}
 	message, err := remoteCIMessage(r)
 	if err != nil {
 		return RemoteCIReceipt{}, err
@@ -268,6 +282,9 @@ func (r RemoteCIReceipt) Verify(candidateHead string, policy RemoteCIPolicy) err
 // VerifyObservation validates any signed lifecycle state, including queued and
 // failed jobs, without ever treating it as release-eligible success.
 func (r RemoteCIReceipt) VerifyObservation(policy RemoteCIPolicy) error {
+	if r.Purpose != policy.Purpose || (r.Purpose != "" && r.Purpose != SecurityScanReceiptPurpose) {
+		return errors.New("remote CI receipt purpose mismatch")
+	}
 	if !validateCIName(policy.Provider) || !validateCIName(policy.Repository) ||
 		!validHexDigest(policy.DefinitionSHA256, 64) || !validateCIName(policy.SignerKeyID) ||
 		len(policy.PublicKey) != ed25519.PublicKeySize {

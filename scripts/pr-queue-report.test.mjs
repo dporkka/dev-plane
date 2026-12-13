@@ -269,3 +269,150 @@ test('incomplete evidence guidance identifies commit-status pagination, check-ru
   assert.match(bothTruncated.nextAction, /check.run/i);
   assert.match(bothTruncated.nextAction, /commit.status/i);
 });
+
+// A trusted operator nomination is advisory, never permission to cancel a check.
+test('exact nominated successor defers only discretionary predecessor qualification', async () => {
+  const { planSuccessorAdvisory } = await import('./pr-queue-report.mjs');
+  const head = 'a'.repeat(40), successor = 'b'.repeat(40);
+  const inventory = [{ number: 1, head }, { number: 2, head: successor }];
+  const nominations = [{ predecessor: 1, predecessorHead: head, successor: 2, successorHead: successor }];
+  const result = await planSuccessorAdvisory('acme/a', inventory, nominations, async (repo, from, to) => {
+    assert.deepEqual([repo, from, to], ['acme/a', head, successor]);
+    return { status: 'ahead', behind_by: 0, ahead_by: 1, merge_base_commit: { sha: head } };
+  });
+  assert.deepEqual(result, [{ predecessor: 1, successor: 2, action: 'defer-discretionary', requiredChecks: 'unchanged' }]);
+});
+
+test('stale head, missing successor, equal head and diverged ancestry cannot defer work', async () => {
+  const { planSuccessorAdvisory } = await import('./pr-queue-report.mjs');
+  const a = 'a'.repeat(40), b = 'b'.repeat(40), c = 'c'.repeat(40);
+  const good = { predecessor: 1, predecessorHead: a, successor: 2, successorHead: b };
+  const verify = async () => ({status:'diverged', behind_by: 1, ahead_by: 1, merge_base_commit:{sha:c}});
+  for (const inventory of [[{number:1,head:c},{number:2,head:b}], [{number:1,head:a}], [{number:1,head:a},{number:2,head:b}]]) {
+    const result = await planSuccessorAdvisory('acme/a', inventory, [good], verify);
+    assert.equal(result[0].action, 'keep');
+  }
+  const equal = {...good, successorHead:a};
+  assert.equal((await planSuccessorAdvisory('acme/a',[{number:1,head:a},{number:2,head:a}],[equal],verify))[0].action,'keep');
+});
+
+test('ambiguous nominations and chains are rejected rather than hiding candidates', async () => {
+  const { planSuccessorAdvisory } = await import('./pr-queue-report.mjs');
+  const a = 'a'.repeat(40), b = 'b'.repeat(40), c = 'c'.repeat(40);
+  const inventory = [{number:1,head:a},{number:2,head:b},{number:3,head:c}];
+  const ab = {predecessor:1,predecessorHead:a,successor:2,successorHead:b};
+  const ac = {predecessor:1,predecessorHead:a,successor:3,successorHead:c};
+  const bc = {predecessor:2,predecessorHead:b,successor:3,successorHead:c};
+  for (const nominations of [[ab,ac],[ab,bc]]) {
+    await assert.rejects(planSuccessorAdvisory('acme/a',inventory,nominations,async()=>{throw Error('must not query')}), /ambiguous|chain/i);
+  }
+});
+
+test('unknown comparison and forged merge-base evidence fail closed', async () => {
+  const { planSuccessorAdvisory } = await import('./pr-queue-report.mjs');
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const inventory = [{number:1,head:a},{number:2,head:b}];
+  const n = [{predecessor:1,predecessorHead:a,successor:2,successorHead:b}];
+  for (const verify of [async()=>{throw Error('unavailable')},async()=>({status:'ahead',ahead_by:1,behind_by:0,merge_base_commit:{sha:b}}),async()=>null]) {
+    assert.equal((await planSuccessorAdvisory('acme/a',inventory,n,verify))[0].action,'keep');
+  }
+});
+
+test('portfolio advisory keeps required checks and inventory intact', async () => {
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const pulls = [
+    PR(1,'open',true,'2026-10-17T12:00:00Z',{head:{sha:a}}),
+    PR(2,'open',true,'2026-10-17T12:00:00Z',{head:{sha:b}}),
+  ];
+  const get = async path => {
+    if (path.includes('/compare/')) return {status:'ahead',behind_by:0,ahead_by:1,merge_base_commit:{sha:a}};
+    if (path.includes('/pulls?')) return pulls;
+    if (path.endsWith('/pulls/1')) return pulls[0];
+    if (path.endsWith('/pulls/2')) return pulls[1];
+    if (path.includes('/check-runs')) return {total_count:1,check_runs:[{name:'required',status:'completed',conclusion:'failure'}]};
+    if (path.endsWith('/status?per_page=100')) return {total_count:0,statuses:[]};
+    throw Error('unexpected path');
+  };
+  const nominations = {'acme/a':[{predecessor:1,predecessorHead:a,successor:2,successorHead:b}]};
+  const r = await collectPortfolio(['acme/a'],get,{now,inspect:2,successorNominations:nominations});
+  assert.equal(r.reports[0].inventory.open,2);
+  assert.equal(r.reports[0].priority.length,2);
+  assert.equal(r.reports[0].priority[0].ci,'failed');
+  assert.equal(r.reports[0].successorAdvisory[0].action,'defer-discretionary');
+  assert.match(formatMarkdown(r),/required checks unchanged/);
+});
+
+test('portfolio rejects nominations outside the requested repositories', async () => {
+  await assert.rejects(collectPortfolio(['acme/a'],async()=>{throw Error('must not query')},{
+    now,successorNominations:{'other/b':[]}
+  }), /nomination.*scope/i);
+});
+
+test('CLI accepts an explicit local nomination file and rejects invalid JSON before network access', async () => {
+  const {spawnSync} = await import('node:child_process');
+  const {mkdtempSync,writeFileSync,rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {fileURLToPath} = await import('node:url');
+  const d = mkdtempSync(join(tmpdir(),'pr-nominations-'));
+  try {
+    const file = join(d,'invalid.json');
+    writeFileSync(file,'{broken');
+    const run = spawnSync(process.execPath,[fileURLToPath(new URL('./pr-queue-report.mjs',import.meta.url)),
+      '--repos','acme/a','--successor-nominations',file],{encoding:'utf8',timeout:3000});
+    assert.equal(run.status,1);
+    assert.match(run.stderr,/Invalid successor nomination file/);
+    assert.equal(run.stdout,'');
+  } finally { rmSync(d,{recursive:true,force:true}); }
+});
+
+test('CLI rejects a named pipe promptly instead of blocking on open', async () => {
+  if (process.platform !== 'linux') return;
+  const {spawnSync} = await import('node:child_process');
+  const {mkdtempSync,rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {fileURLToPath} = await import('node:url');
+  const d = mkdtempSync(join(tmpdir(),'pr-fifo-'));
+  try {
+    const f = join(d,'fifo');
+    assert.equal(spawnSync('mkfifo',[f]).status,0);
+    const run=spawnSync(process.execPath,[fileURLToPath(new URL('./pr-queue-report.mjs',import.meta.url)),
+      '--repos','acme/a','--successor-nominations',f],{encoding:'utf8',timeout:1500});
+    assert.equal(run.error,undefined);
+    assert.equal(run.status,1);
+    assert.match(run.stderr,/Invalid successor nomination file/);
+  } finally {rmSync(d,{recursive:true,force:true});}
+});
+
+test('portfolio invalidates advisory when a nominated head changes after comparison', async () => {
+  const a='a'.repeat(40), b='b'.repeat(40), c='c'.repeat(40);
+  const p1=PR(1,'open',true,'2026-10-17T12:00:00Z',{head:{sha:a}});
+  const p2=PR(2,'open',true,'2026-10-17T12:00:00Z',{head:{sha:b}});
+  const get=async path=>{
+    if(path.includes('/pulls?')) return [p1,p2];
+    if(path.includes('/compare/')) return {status:'ahead',ahead_by:1,behind_by:0,merge_base_commit:{sha:a}};
+    if(path.endsWith('/pulls/1')) return p1;
+    if(path.endsWith('/pulls/2')) return {...p2,head:{sha:c}};
+    throw Error('unexpected path');
+  };
+  const r=await collectPortfolio(['acme/a'],get,{now,inspect:0,successorNominations:{'acme/a':[
+    {predecessor:1,predecessorHead:a,successor:2,successorHead:b}
+  ]}});
+  assert.equal(r.reports[0].successorAdvisory[0].action,'keep');
+});
+
+test('portfolio fails closed when exact nominated PR revalidation is unavailable', async () => {
+  const a='a'.repeat(40), b='b'.repeat(40);
+  const pulls=[PR(1,'open',true,'2026-10-17T12:00:00Z',{head:{sha:a}}),
+    PR(2,'open',true,'2026-10-17T12:00:00Z',{head:{sha:b}})];
+  const get=async path=>{
+    if(path.includes('/pulls?')) return pulls;
+    if(path.includes('/compare/')) return {status:'ahead',ahead_by:1,behind_by:0,merge_base_commit:{sha:a}};
+    throw Error('unavailable');
+  };
+  const r=await collectPortfolio(['acme/a'],get,{now,inspect:0,successorNominations:{'acme/a':[
+    {predecessor:1,predecessorHead:a,successor:2,successorHead:b}
+  ]}});
+  assert.equal(r.reports[0].successorAdvisory[0].action,'keep');
+});
