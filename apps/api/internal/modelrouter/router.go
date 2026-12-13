@@ -114,6 +114,14 @@ type CallResult struct {
 	Model            string
 	Provider         string
 	FinishReason     string
+	// RequestedModel and reported identity are kept apart until the durable
+	// receipt migration. Model/Provider/Cost retain legacy routing semantics.
+	RequestedModel    string
+	ReportedModel     string
+	ReportedProvider  string
+	ProviderRequestID string
+	ReportedUsage     *ReportedUsage
+	UsageStatus       string
 }
 
 // Score represents the routing score for a model.
