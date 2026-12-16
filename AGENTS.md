@@ -64,6 +64,8 @@ Use the repository contract in `devplane.yaml` as the machine-readable source of
 
 Do not infer that a change is low risk merely because the diff is small.
 
+The supplementary [risk-based correctness and qualification standard](docs/engineering/risk-based-correctness.md) defines domain-specific invariants, deterministic fault fixtures, resource admission, and benchmark parity. It extends this contract without replacing `devplane.yaml`, the verification ladder, or stricter repository gates. Apply its risk-specific evidence requirements when relevant; no new execution or release authority is granted.
+
 ## GitNexus workflow
 
 GitNexus is the code-intelligence layer, not the engineering constitution.
