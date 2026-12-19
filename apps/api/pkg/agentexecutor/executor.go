@@ -129,6 +129,9 @@ func (e *Executor) ExecuteRun(ctx context.Context, runID string) error {
 	if err != nil {
 		return err
 	}
+	if admittedRun, _, scoped := runtimes.LocalWorkspaceAdmission(ctx); scoped && (admittedRun != runID || backend != executionBackendLegacy) {
+		return errors.New("execution backend does not match admitted local workspace")
+	}
 	switch backend {
 	case executionBackendLegacy:
 		if e.legacy == nil {
