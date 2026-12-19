@@ -62,7 +62,12 @@ Pending -> Ready -> Running -> Stopped/Error -> Destroyed
 
 Agent worktrees are ephemeral and short-lived, so the runtime attempts to keep workspace staging data in RAM using a tmpfs mount at `WORKSPACE_BASE_DIR`. When tmpfs is available, the `local` provider clones repositories and creates git worktrees directly in memory, and the `docker` provider stages repositories in memory before copying them into isolated container volumes.
 
-The mount is created automatically on the first call to create or look up a workspace and is shared across all workspaces for the lifetime of the process. If tmpfs cannot be mounted (non-Linux host, missing privileges, or the path is already tmpfs), the runtime falls back to regular disk storage and logs a warning.
+The process attempts the mount when it first ensures the workspace base
+directory. Existing tmpfs is reused. A nonempty directory is not covered with
+a new mount; unsupported hosts, missing privileges, and mount failures fall
+back to disk. For an explicitly disk-backed workspace, use a dedicated
+disk directory with `WORKSPACE_TMPFS_DISABLE=1`. This setting suppresses new
+mounts; it does not unmount an existing tmpfs.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -70,7 +75,7 @@ The mount is created automatically on the first call to create or look up a work
 | `WORKSPACE_TMPFS_SIZE` | _(unset)_ | Optional tmpfs size limit (e.g. `4g`, `50%`); defaults to half of RAM when unset |
 | `WORKSPACE_TMPFS_DISABLE` | _(unset)_ | Set to `1` or `true` to skip tmpfs mounting and use regular disk |
 
-### Session Resource Limits
+### Docker session resource limits
 
 | Resource | Default | Configurable |
 |----------|---------|--------------|
@@ -176,50 +181,27 @@ Located in `packages/runtimes/local.go`. Key methods mirror the Docker implement
 
 ## Remote Runner
 
-The `runner` service (`apps/runner`) exposes any in-process provider over HTTP. The API and worker can route all runtime calls to a remote runner by setting:
+The [runner service](../apps/runner) exposes a workspace provider over HTTP.
+For a separate runner, configure `WORKSPACE_RUNTIME=local` (trusted code only)
+or `docker` on the **runner host**. Set `RUNNER_URL` on the **API and worker**
+to route their runtime-provider calls to that runner. Do not configure a
+runner to call its own endpoint.
 
 | Variable | Description |
-|----------|-------------|
-| `RUNNER_URL` | Runner HTTP endpoint, e.g. `http://localhost:8082` |
-| `RUNNER_AUTH_TOKEN` | Shared bearer token for runner requests |
-| `RUNNER_PORT` | Runner listen port (default `8082`) |
+| --- | --- |
+| `RUNNER_URL` | Runner URL on the API and worker, for example `http://localhost:8082` in isolated development. It takes precedence over the worker's local provider choice. |
+| `RUNNER_AUTH_TOKEN` | Shared bearer token on the runner and its callers. When set, even runner health requests require it. |
+| `RUNNER_PORT` | Runner listen port, 8082 by default unless overridden. |
 
-`packages/runtimes/client.go` provides `RemoteProvider`, which implements the same `Provider` interface via the runner API.
+The [HTTP client](../packages/runtimes/client.go) implements the
+`Provider` interface; it does not add isolation beyond the provider on the
+runner host. Keep the runner on a trusted network and protect real traffic
+with authenticated TLS. An empty runner token does not enable its bearer
+middleware.
 
-## Future Providers
+## Not part of the current runtime
 
-> These providers are not implemented yet. The only supported providers are `local` and `docker`.
-
-### gVisor
-
-Planned integration with [gVisor](https://gvisor.dev/) for stronger isolation than Docker alone. gVisor provides a userspace kernel that intercepts syscalls, adding an additional security boundary between the agent and the host.
-
-Benefits:
-- Stronger syscall filtering
-- Additional kernel isolation layer
-- Minimal performance overhead for typical workloads
-
-Status: Planned (Phase 3)
-
-### Firecracker
-
-Planned integration with [AWS Firecracker](https://firecracker-microvm.github.io/) for microVM-based isolation. Each workspace would run in its own lightweight VM, providing hardware-level isolation.
-
-Benefits:
-- Hardware-level isolation per workspace
-- Sub-100ms startup times
-- Ideal for untrusted code execution
-
-Status: Planned (Phase 4)
-
-### Kubernetes
-
-Planned support for running workspaces as Kubernetes pods. This enables elastic scaling and integration with existing K8s infrastructure.
-
-Benefits:
-- Elastic scaling via HPA
-- Integration with existing K8s clusters
-- Pod-level resource management
-- Network policies for egress control
-
-Status: Planned (Phase 3)
+There is no registered gVisor, Firecracker, or Kubernetes provider in the
+[provider factory](../packages/runtimes/factory.go). A remote HTTP runner is
+not itself a microVM provider or a NuLang Cloud placement controller. See
+[shared platform boundaries](SHARED_PLATFORM.md) for cross-project contracts.

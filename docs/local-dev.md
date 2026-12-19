@@ -1,244 +1,136 @@
-# Local Development Guide
+# Local development
+
+Use a private development machine or VM and a disposable checkout. The sample
+Compose file publishes ports without production broker authentication. Do not
+expose this stack or its monitoring endpoints to an untrusted network.
 
 ## Prerequisites
 
-- **Go 1.25+** - Backend runtime
-- **Node.js 20+** - Frontend runtime
-- **Docker + Docker Compose** - Container runtime for workspaces
-- **Git** - Version control
-- **Make** - Build automation
+- Go 1.26.8 and Node.js 24 with npm, matching [mise.toml](../mise.toml) and
+  [CI](../.github/workflows/ci.yml).
+- Git, Make, and a C compiler for the Go SQLite driver.
+- Docker with Compose and the `goose` CLI on PATH for `make dev`.
+- SQLC and golangci-lint for regeneration and linting respectively. Air is
+  optional for API reloads. See [tool targets](../Makefile); do not install
+  tools on a shared worker without operator approval.
 
-## Quick Start
+## Quick start
 
-```bash
-# Clone the repository
-git clone <repo-url>
-cd dev-plane
+From the repository root:
 
-# Copy environment file
+```sh
 cp .env.example .env
+(cd packages/sdk/typescript && npm ci && npm run build)
+(cd apps/web && npm ci)
 
-# Start core Docker services and all apps (API, Web, Worker, Runner)
-make dev
+make dev \
+  DATABASE_URL="file:$(pwd)/data/dev.db?_journal_mode=WAL" \
+  WORKSPACE_BASE_DIR="$(pwd)/data/workspaces" \
+  WORKSPACE_TMPFS_DISABLE=1 \
+  WORKSPACE_RUNTIME=local \
+  RUNNER_URL=
 ```
 
-The development stack will be available at:
-- **Web UI**: http://localhost:3000
-- **API**: http://localhost:8080
-- **Runner**: http://localhost:8082
-- **NATS UI**: http://localhost:8222
+This example uses trusted local code only and does not configure a model
+provider. The absolute paths keep sub-Make targets from resolving the database
+and workspace relative to different application directories. Put equivalent
+absolute values in your local `.env` if you run individual Make targets. Do
+not replace an existing `.env`; keep credentials out of Git and replace the
+example signing and encryption values before storing real data.
 
-Optional: start Temporal in another terminal:
-```bash
-docker compose --profile temporal up -d
-# UI: http://localhost:8233
+`make dev` starts the NATS container, waits for its monitor, applies SQLite
+migrations with Goose, and starts the web app, API, worker, and runner. It does
+not install npm dependencies. With `RUNNER_URL=` the worker uses its configured
+in-process provider even though the runner is started. See
+[runtime providers](runtime-providers.md) before choosing Docker or a separate
+runner.
+
+### Verify startup
+
+```sh
+curl -fsS http://localhost:8222/healthz   # NATS monitor
+curl -fsS http://localhost:8080/health  # API process
+curl -fsS http://localhost:8080/ready   # API status only; no dependency probe
+curl -fsS http://localhost:8081/health  # Worker HTTP health
 ```
 
-## Available Commands
+Open the web UI at `http://localhost:3000` and the API browser at
+`http://localhost:8080/api/docs`. The runner’s `/health` endpoint requires the runtime API bearer token when
+`RUNNER_AUTH_TOKEN` is set. API status does not prove that the broker, agent
+execution, providers, or PR creation are ready. For browser sign-in, configure
+GitHub OAuth and its callback; use
+`OAUTH_COOKIE_SECURE=false` only for local HTTP development if required.
+Use HTTPS and secure cookies for real deployments.
 
-| Make Target | Description |
-|-------------|-------------|
-| `make dev` | Start Docker services and all apps (web, api, worker, runner) |
-| `make dev-web` | Start Next.js dev server |
-| `make dev-api` | Start Go API server (uses Air if installed) |
-| `make dev-worker` | Start Go worker service |
-| `make dev-runner` | Start Go runner service |
-| `make build` | Build all binaries and the Next.js production bundle |
-| `make test` | Run all Go tests |
-| `make test-api` | Run API tests (verbose) |
-| `make test-worker` | Run worker tests |
-| `make test-packages` | Run package tests only |
-| `make test-race` | Run Go tests with race detector |
-| `make integration-test` | Run credential-dependent integration tests |
-| `make migrate` | Apply database migrations |
-| `make db-reset` | Delete DB files (incl. WAL) and re-run migrations |
-| `make db-status` | Show migration status |
-| `make db-version` | Show current migration version |
-| `make gen-db` | Regenerate SQLC code |
-| `make gen-mock` | Generate Go mocks |
-| `make lint` | Run Go vet + web lint |
-| `make lint-fix` | Run auto-fixers |
-| `make fmt` | Format Go code |
-| `make clean` | Remove build artifacts |
-| `make clean-all` | Remove build artifacts and Docker volumes |
-| `make docker-up` | Start Docker services |
-| `make docker-down` | Stop Docker services |
-| `make docker-logs` | Follow Docker service logs |
-| `make install-tools` | Install Air, Goose, SQLC |
+### Run individual services
 
-## Database
+Run `make docker-up` for the core broker, then `make migrate` using the same
+absolute SQLite DSN. Start `make dev-api`, `make dev-worker`, `make dev-web`,
+and, if needed, `make dev-runner` in separate terminals. The API also applies
+migrations at startup. Optional Temporal is started separately using
+`docker compose --profile temporal up -d temporal`; it is not required for
+the normal JetStream worker loop.
 
-### SQLite (Default for Local Dev)
+## Data and migration commands
 
-The API server automatically creates a SQLite database at `./data/dev.db` on startup. No additional setup is required.
+| Task | Command or location |
+| --- | --- |
+| Apply/check SQLite migrations | `make migrate` / `make db-status` |
+| Migration source | [packages/db/migrations](../packages/db/migrations) |
+| Regenerate SQLC queries | `make gen-db` after updating [query/schema inputs](../packages/db) |
+| Reset the default local database | `make db-reset` deletes local `./data/dev.db` and sidecars before applying migrations |
 
-### Migration Management
+The Make migration and status recipes explicitly pass `sqlite3`. **Do not point
+them at PostgreSQL.** For a disposable PostgreSQL environment, use the API's
+driver-aware startup migration path (with an explicit DSN) or invoke Goose with
+the `postgres` driver. Take a verified backup and review migrations before
+pointing any migration-capable process at persistent data. PostgreSQL is not a
+default Compose service; the file contains only a commented example.
 
-Migrations are located in `packages/db/migrations/` and use Goose:
+## Settings and integrations
 
-```bash
-# Apply all pending migrations
-make migrate
+These are the relevant starting points, not a complete list. Begin with
+[.env.example](../.env.example), the [API config loader](../apps/api/internal/config/config.go),
+and the [worker](../apps/worker/cmd/worker/main.go) and
+[runner](../apps/runner/cmd/runner/main.go) entry points.
 
-# Rollback one migration (not exposed as a make target)
-goose -dir packages/db/migrations sqlite3 "$DATABASE_URL" down
+| Setting | Notes |
+| --- | --- |
+| `DATABASE_URL`, `NATS_URL` | Use the same database and broker across API and worker. |
+| `JWT_SECRET`, `SECRET_ENCRYPTION_KEYS` | API requires a JWT secret of at least 32 characters. Configure independent encryption keys before storing secrets. |
+| `NEXT_PUBLIC_API_URL`, `ALLOWED_ORIGINS` | Values must agree with the browser's API and origin. Do not put secrets in frontend variables. |
+| `WORKSPACE_RUNTIME`, `WORKSPACE_BASE_DIR`, `RUNNER_URL`, `RUNNER_AUTH_TOKEN` | Choose execution location explicitly and follow the runtime guide. |
+| `DEV_PLANE_RUN_LEASE_ENABLED` | Optional worker execution lease and review of expired runs. Requires the migrated schema. It does not enable canonical placement. |
+| `BIFROST_URL`, `BIFROST_API_KEY`, direct provider credentials | Only needed for configured model calls. Bifrost is externally hosted; see the [gateway directory](../gateway/bifrost). |
 
-# Create a new migration
-cd packages/db && goose -dir migrations create add_user_preferences sql
+GitHub sign-in uses an OAuth app and callback at
+`/api/v1/auth/github/callback`. Signed GitHub webhook deliveries go to
+`/api/v1/webhooks/github` and use `GITHUB_APP_WEBHOOK_SECRET`; configure
+webhook secrets and repository permissions separately from OAuth. Prefer
+credentials scoped to a disposable repository for live PR tests. Do not put
+actual tokens or signing keys in examples, chat, logs, or committed files.
+Linear, Slack, and Discord have their own integration settings and endpoints.
 
-# Check migration status
-make db-status
-```
+For optional [AgentVault](https://github.com/dporkka/agentvault) task logging,
+configure `AGENTVAULT_URL`, `AGENTVAULT_TOKEN`, and optionally
+`AGENTVAULT_PROJECT` (default `dev-plane`). This hook is best-effort;
+it is not a required dependency or a replacement for Dev Plane audit records.
 
-### Schema Regeneration
+## Test and troubleshoot
 
-After modifying `packages/db/schema.sql` or `packages/db/queries/`, regenerate the Go code:
+Run `make help` for the full Make target list.
 
-```bash
-make gen-db
-# or
-cd packages/db && sqlc generate
-```
-
-### Reset Database
-
-```bash
-# Removes dev.db plus WAL/SHM files and re-runs migrations
-make db-reset
-```
-
-## Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DATABASE_URL` | `file:./data/dev.db?_journal_mode=WAL` | Database connection string |
-| `NATS_URL` | `nats://localhost:4222` | NATS server URL |
-| `PORT` | `8080` | API server port |
-| `WEB_PORT` | `3000` | Next.js dev server port |
-| `RUNNER_PORT` | `8082` | Runner service port |
-| `JWT_SECRET` | *(required, ≥32 chars)* | JWT signing secret |
-| `ALLOWED_ORIGINS` | `http://localhost:3000` | CORS origins |
-| `OAUTH_COOKIE_SECURE` | `true` | Set `false` for local HTTP dev |
-| `LOG_LEVEL` | `info` | Log verbosity |
-| `SECRET_ENCRYPTION_KEYS` | `` | Comma-separated `key-id:base64-32-byte-key` specs |
-| `GITHUB_CLIENT_ID` | `` | GitHub OAuth app client ID |
-| `GITHUB_CLIENT_SECRET` | `` | GitHub OAuth app secret |
-| `GITHUB_TOKEN` | `` | Token used by PR factory for branch push/PR creation |
-| `GITHUB_APP_PRIVATE_KEY` | `` | GitHub App private key (PEM) |
-| `GITHUB_APP_WEBHOOK_SECRET` | `` | Required; API rejects GitHub webhooks when unset |
-| `LINEAR_WEBHOOK_SECRET` | `` | Linear webhook signing secret |
-| `SLACK_SIGNING_SECRET` | `` | Slack request signing secret |
-| `DISCORD_WEBHOOK_SECRET` | `` | Discord webhook authorization secret |
-| `WORKSPACE_RUNTIME` | `local` (code fallback) / `docker` (`.env.example`) | Runtime provider: `local` or `docker` |
-| `WORKSPACE_BASE_DIR` | `./data/workspaces` under `make dev` | Base directory for workspaces |
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker daemon socket path |
-| `DOCKER_WORKSPACE_IMAGE` | `alpine/git:latest` | Docker workspace image |
-| `DOCKER_WORKSPACE_MEMORY` | `512m` | Docker memory limit |
-| `DOCKER_WORKSPACE_CPUS` | `1.0` | Docker CPU limit |
-| `DOCKER_WORKSPACE_PIDS` | `256` | Docker PID limit |
-| `RUNNER_URL` | `` | Remote runner endpoint; empty = in-process runtime |
-| `RUNNER_AUTH_TOKEN` | `` | Shared secret for remote runner calls |
-| `WORKER_HEALTH_PORT` | `8081` | Worker HTTP health endpoint port (container health checks) |
-| `NEXT_PUBLIC_API_URL` | `http://localhost:8080` | Frontend API URL |
-| `NEXT_PUBLIC_GITHUB_CLIENT_ID` | `` | Public GitHub OAuth client ID |
-| `BIFROST_URL` | `http://localhost:8083` | Bifrost AI gateway URL |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` / `FIREWORKS_API_KEY` | `` | Direct model provider keys |
-| `DEFAULT_MODEL` / `DEFAULT_PROVIDER` | `gpt-4o` / `openai` | Default model for agent runs |
-
-## Service Architecture (Dev Mode)
-
-```
-localhost:3000  ->  Next.js dev server (hot reload)
-localhost:8080  ->  Go API server (auto-restart on change)
-localhost:8081  ->  Go Worker health endpoint
-localhost:8082  ->  Go Runner service (workspace runtime)
-localhost:8083  ->  Bifrost AI Gateway (external; optional)
-localhost:4222  ->  NATS JetStream
-localhost:8222  ->  NATS monitoring UI
-localhost:8233  ->  Temporal Web UI (optional)
-
-## Debugging
-
-### API Server
-
-```bash
-# Run with debugger
-cd apps/api && dlv debug ./cmd/api
-
-# Or with verbose logging
-LOG_LEVEL=debug make dev-api
-```
-
-### Web Frontend
-
-```bash
-# Run Next.js with full debug logging
-cd apps/web && DEBUG=* npm run dev
-```
-
-### NATS Debugging
-
-```bash
-# Subscribe to all events
-nats sub '>'
-
-# Subscribe to task events only
-nats sub 'tasks.>'
-
-# Stream info
-nats stream info TASKS
-```
-
-## Troubleshooting
-
-### Port Already in Use
-
-```bash
-# Find and kill processes on required ports
-lsof -ti:3000,8080,8082,4222 | xargs kill -9
-```
-
-### Docker Permission Issues
-
-```bash
-# Add user to docker group
-sudo usermod -aG docker $USER
-# Log out and back in
-```
-
-### SQLite Locked
-
-```bash
-# Kill any processes holding the lock
-fuser -k ./data/dev.db
-```
-
-### NATS Connection Refused
-
-```bash
-# Restart NATS container
-docker restart aicp-nats
-# Or check status
-docker logs aicp-nats
-```
-
-### Frontend Build Errors
-
-```bash
-# Clear Next.js cache
-rm -rf apps/web/.next
-
-# Reinstall dependencies
-cd apps/web
-rm -rf .next node_modules package-lock.json
-npm install
-```
-
-### Hot Reload Not Working
-
-Ensure your filesystem supports inotify. On WSL2 or Docker volumes, you may need to increase the watch limit:
-
-```bash
-echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.conf
-sudo sysctl -p
-```
+- `make test-cli`, `make test-api`, and `make test-worker` run focused Go
+  suites. `make test` runs the Go and SDK gates. The web package also has
+  `npm run lint`, `npm run typecheck`, and `npm test`.
+- `make lint` uses golangci-lint for Go and Biome for the web app. Follow
+  [live E2E](live-e2e.md) for credentialed checks; they are not ordinary smoke
+  tests and may create branches or PRs in a disposable repository.
+- For a port conflict, identify the process with `ss -ltnp` or
+  `lsof -nP -iTCP -sTCP:LISTEN` and stop only the dev process you own.
+  Do not kill unrelated listeners.
+- If the API and worker see different tables, verify their absolute SQLite DSNs
+  and stop duplicate development processes gracefully before retrying.
+- Use `make docker-status` and `make docker-logs-nats` for broker faults.
+  `make docker-down` stops the local Compose services without deleting
+  volumes; volume cleanup is separate and destructive.

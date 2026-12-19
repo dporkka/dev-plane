@@ -2,7 +2,12 @@
 
 This checklist tracks the minimum gates required before AI Dev Control Plane should run untrusted repositories or production-impacting workflows.
 
-## Completed In Current Code
+An implemented feature, a historical passing run, and qualification of a
+specific deployment are distinct. Re-run the target's checks at its exact
+revision and configuration before making release claims. The current local
+development toolchain is in [mise.toml](../mise.toml).
+
+## Implemented capabilities and historical test notes
 
 - Agent-run tool calls are capability-gated before workspace execution.
 - The composed API server injects an audit-backed capability kernel into dangerous workspace operations; human workspace actions and agent tool checks persist `capability_check` audit rows with actor and organization context.
@@ -50,22 +55,22 @@ This checklist tracks the minimum gates required before AI Dev Control Plane sho
 - An initial experimental TypeScript SDK is available under `packages/sdk/typescript`.
 - Deployment-gated releases require capability authorization via `capability.OpDeploy`.
 
-## Hard Blockers
+## Historical checks to repeat on the target
 
-- [x] Run the live Docker runtime integration suite in a Docker-enabled environment and capture passing evidence for the target host configuration.
-- [x] Run a live end-to-end agent execution against a configured model provider and runtime, from task approval through follow-on handoff execution, and capture passing evidence.
-- [x] Run a live PR creation check with `GITHUB_TOKEN` against a disposable repository and capture evidence that branch push, GitHub PR creation, and local PR record persistence all succeed.
-- [x] Run the gated Postgres migration verification with `POSTGRES_TEST_DATABASE_URL` and capture passing evidence for the production database engine.
-- [x] Add remaining live end-to-end coverage for task approval through real worker execution after approval, including a paused run resumed by an approval response. Local handler/runner tests now cover task approval event emission, workspace/run creation, run trigger publication, approval response events, paused-run requeue, PR creation dispatch, model-requested pause, resumed history, and denied operations.
+- [ ] Run the live Docker runtime integration suite in a Docker-enabled environment and capture passing evidence for the target host configuration.
+- [ ] Run a live end-to-end agent execution against a configured model provider and runtime, from task approval through follow-on handoff execution, and capture passing evidence.
+- [ ] Run a live PR creation check with `GITHUB_TOKEN` against a disposable repository and capture evidence that branch push, GitHub PR creation, and local PR record persistence all succeed.
+- [ ] Run the gated Postgres migration verification with `POSTGRES_TEST_DATABASE_URL` and capture passing evidence for the production database engine.
+- [ ] Verify live end-to-end coverage for task approval through real worker execution after approval, including a paused run resumed by an approval response. Local handler/runner tests now cover task approval event emission, workspace/run creation, run trigger publication, approval response events, paused-run requeue, PR creation dispatch, model-requested pause, resumed history, and denied operations.
 
 ## Completed Fixes
 
 - Fixed Docker workspace copy path: `docker cp` now copies the *contents* of the staged repo into `/workspace` rather than copying the `repo` directory itself. The source path uses `stagingRepo + "/."` because `filepath.Join(stagingRepo, ".")` collapses to `stagingRepo`.
 - Fixed GitHub gateway unit tests to use a configurable `apiBaseURL` pointing at `httptest` servers instead of hitting the live GitHub API.
 
-## Verification Evidence
+## Historical verification evidence
 
-Captured on this checkout (Ubuntu Linux, Docker 29.6.0, Go 1.25, Node 20, NATS running via `docker-compose`):
+Previously recorded on an earlier checkout (Ubuntu Linux, Docker 29.6.0, Go 1.25, Node 20, NATS running via `docker-compose`):
 
 ### Live End-to-End Gates
 
@@ -82,12 +87,12 @@ make live-e2e
 
 Expected result: `TestLiveModelProviderRun`, `TestLivePRCreation`, and `TestLiveResumeAfterApproval` all pass.
 
-See `docs/live-e2e.md` for full setup instructions.
+See [live end-to-end setup](live-e2e.md) for prerequisites and side effects.
 
 - `make test` — all Go modules and apps pass.
 - `apps/web` checks — `npm run typecheck`, `npm run lint` (warnings only), `npm run build`, and `npm audit` pass.
 - `make test-race` — no race conditions detected.
-- `make lint` — Go vet and web ESLint pass.
+- `make lint` — Historical lint result; current tooling uses golangci-lint and Biome.
 - `make build` — API, worker, runner binaries and Next.js production build succeed.
 - `cd apps/web && npm audit` — 0 vulnerabilities.
 - Docker runtime integration (host-path isolation, no-network, cleanup, resource limits):
@@ -105,10 +110,10 @@ See `docs/live-e2e.md` for full setup instructions.
   # Start a Postgres 16 container
   docker run -d --name aicp-postgres-test -e POSTGRES_USER=aicp \
     -e POSTGRES_PASSWORD=aicp-dev-password -e POSTGRES_DB=aicp \
-    -p 5432:5432 postgres:16-alpine
+    -p 127.0.0.1:15432:5432 postgres:16-alpine
 
   cd packages/db
-  POSTGRES_TEST_DATABASE_URL=postgres://aicp:aicp-dev-password@localhost:5432/aicp?sslmode=disable \
+  POSTGRES_TEST_DATABASE_URL=postgres://aicp:aicp-dev-password@127.0.0.1:15432/aicp?sslmode=disable \
     go test ./... -run TestRunMigrationsPostgres -v
   ```
 
@@ -124,7 +129,7 @@ These gates require external credentials and cannot be completed in a credential
    - Suggested smoke test repository: a disposable public repo with a trivial `README.md` change.
 
 2. **Live GitHub PR creation**
-   - Requires `GITHUB_TOKEN` with `repo` push + PR scope in `.env`.
+   - Requires `GITHUB_TOKEN` with repository-scoped push and PR permissions in `.env`.
    - Requires a disposable repository where the bot can push a branch and open a PR.
    - Steps: run a task through approval, approve the `pr_create` approval, and verify the branch is pushed, the PR exists on GitHub, and a `pull_requests` row is persisted.
 
@@ -134,9 +139,9 @@ These gates require external credentials and cannot be completed in a credential
 
 ## Verification Gates
 
-- `go test ./...` across every Go module in `go.work`; use `-buildvcs=false` for `apps/api` until this checkout has valid Git metadata.
+- `go test ./...` across every Go module in `go.work`; record the exact revision and any environment-dependent skips.
 - Web dependency audit, typecheck, lint, and production build for `apps/web`.
-- Runtime integration tests proving Docker sessions cannot access host paths or network unless granted: `RUN_DOCKER_INTEGRATION=1 go test ./...` in `packages/runtimes`.
+- Runtime integration tests checking host-path isolation and no-network execution on the intended Docker host: `RUN_DOCKER_INTEGRATION=1 go test ./...` in `packages/runtimes`.
 - Postgres migration verification: `POSTGRES_TEST_DATABASE_URL=... go test ./...` in `packages/db`.
 - Policy tests proving write, patch, shell, commit, push, PR, merge, deploy, network, and secret operations cannot bypass approval/deny rules.
 - Event tests proving `tasks.*`, `agents.>`, `runs.*`, `review.*`, `approval.*`, `pr.*`, `webhooks.*`, and `audit.>` subjects publish to configured streams.

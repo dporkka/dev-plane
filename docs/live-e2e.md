@@ -1,29 +1,31 @@
 # Live End-to-End Integration Tests
 
-The `apps/worker/internal/integration` package contains credential-gated live tests that exercise the full AI Dev Control Plane task lifecycle against real infrastructure:
+The [worker integration suite](../apps/worker/internal/integration) covers
+selected paths using NATS JetStream, Docker, direct model providers, and a
+disposable GitHub repository. The resume test uses a fake model. These tests
+do not qualify canonical NuLang Cloud worker admission, repository merge,
+or deployment.
 
-- **NATS JetStream** event bus
-- **Docker** workspace runtime
-- Live **model providers** (OpenAI, Anthropic, Gemini, Groq, Fireworks)
-- **GitHub** repository, branch push, and PR creation
+## Before running
 
-These tests are skipped by default. Set `RUN_LIVE_E2E=1` to enable them.
+- Use an isolated worker and a **dedicated** NATS instance. Tests create and
+  consume task, run, and approval events; do not point them at a shared or
+  deployment broker.
+- Use only a disposable GitHub repository and a credential scoped to that
+  repository. The suite can create branches and pull requests. Live model
+  calls can incur charges.
+- Supply approved credentials using your local secret mechanism. Do not copy
+  them into this guide, shell history, or test evidence. Check the exact
+  source revision before running and distinguish skipped tests from passes.
 
-## Quick Start
+With the isolated broker, Docker, and test repository configured, run:
 
-```bash
-# 1. Start NATS (and Temporal if you use it)
-make docker-up
-
-# 2. Export credentials
-export OPENAI_API_KEY=sk-...
-export GITHUB_TOKEN=ghp_...
-export GITHUB_TEST_OWNER=your-github-username-or-org
-export GITHUB_TEST_REPO=disposable-test-repo
-
-# 3. Run the gates
+```sh
 make live-e2e
 ```
+
+This target sets `RUN_LIVE_E2E=1`. Ordinary test runs leave the live cases
+disabled by default.
 
 ## Required Environment Variables
 
@@ -31,7 +33,7 @@ make live-e2e
 |---|---|
 | `RUN_LIVE_E2E=1` | Enables the live tests (without this they skip). |
 | `NATS_URL` | NATS URL. Defaults to `nats://localhost:4222`. |
-| `GITHUB_TOKEN` | Token with `repo` scope for PR creation and private clone. |
+| `GITHUB_TOKEN` | Repository-scoped credential that permits the required branch push and PR creation. |
 | `GITHUB_TEST_OWNER` | Owner of the disposable GitHub repository. |
 | `GITHUB_TEST_REPO` | Name of the disposable GitHub repository. |
 
@@ -62,7 +64,7 @@ Example:
 ```bash
 mkdir dev-plane-live-e2e
 cd dev-plane-live-e2e
-git init
+git init -b main
 echo "# Dev Plane Live E2E" > README.md
 git add README.md
 git commit -m "initial"
@@ -96,7 +98,7 @@ git push -u origin main
 ## Timeout and Cost Notes
 
 - `make live-e2e` sets a 20-minute timeout.
-- `TestLiveModelProviderRun` will make one or more LLM calls to the configured provider. Using `gpt-4o-mini` or similar small models keeps cost under a few cents.
+- `TestLiveModelProviderRun` will make one or more LLM calls to the configured provider. Review the model and spending limits first; the suite does not guarantee a fixed cost.
 - The router scores all configured providers/models by capability, latency, and cost and selects the highest-scoring available one. Setting only one provider key restricts the pool to that provider, but it does not guarantee the cheapest model in that pool will be chosen.
 
 ## Cleanup
@@ -107,4 +109,4 @@ The tests create:
 - Git branches named `agent/*` and `agent/live-e2e-*`
 - GitHub pull requests in the disposable repository
 
-Use `make docker-down-volumes` to remove Docker state, and delete closed PRs/branches from the test repo periodically.
+Stop only the dedicated test stack after collecting evidence. Clean up the specific test containers, volumes, branches, and PRs you created. Do not use global volume cleanup or delete shared broker state.
