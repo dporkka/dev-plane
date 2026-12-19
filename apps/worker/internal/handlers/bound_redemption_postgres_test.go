@@ -83,7 +83,7 @@ func TestBoundRedemptionPostgresLocalExecution(t *testing.T) {
 	}
 	observe(2, 2)
 	f := &placementFixture{t: t}
-	p := &CanonicalRunPlacement{db: d, requester: f, config: placementConfigFixture()}
+	p := &CanonicalRunPlacement{db: d, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	cert, ca := gateCert(t)
 	srv := httptest.NewUnstartedServer(dbpkg.NewWorkerRedemptionHandler(store, ca))
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca}

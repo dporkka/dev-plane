@@ -69,7 +69,7 @@ func TestBoundRedemptionLiveLeaseAndMTLS(t *testing.T) {
 		t.Fatal(e)
 	}
 	f := &placementFixture{t: t}
-	p := &CanonicalRunPlacement{db: d, requester: f, config: placementConfigFixture()}
+	p := &CanonicalRunPlacement{db: d, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	cert, ca := gateCert(t)
 	store := &gateStore{}
 	srv := httptest.NewUnstartedServer(dbpkg.NewWorkerRedemptionHandler(store, ca))

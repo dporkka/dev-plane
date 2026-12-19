@@ -92,16 +92,11 @@ type checkResponse struct {
 	Valid bool    `json:"valid"`
 	Error *string `json:"error"`
 }
-type releaseResponse struct {
-	Released bool    `json:"released"`
-	Error    *string `json:"error"`
-}
 
 const (
 	acquireSubject       = "nlc.placement.reservation.acquire"
 	validateSubject      = "nlc.placement.reservation.validate"
 	renewSubject         = "nlc.placement.reservation.renew"
-	releaseSubject       = "nlc.placement.reservation.release"
 	placementTTL         = 90 * time.Second
 	placementRenewEvery  = 20 * time.Second
 	placementCallTimeout = 5 * time.Second
@@ -116,10 +111,26 @@ func placementHolder(runID, token string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// A reservation by itself does not reserve capacity after expiry. Only the
+// existing placement authority and trusted host retirement path may implement
+// this lifecycle; executor returns and caller-provided status cannot prove it.
+type canonicalExecutionCustody interface {
+	PinBeforeLaunch(context.Context, canonicalCustodyBinding) error
+	VerifyAndRetire(context.Context, canonicalCustodyBinding) error
+}
+
+type canonicalCustodyBinding struct {
+	RunID, WorkspaceID string
+	Fence              reservationFence
+}
+
+var ErrCanonicalCustodyUnavailable = errors.New("canonical placement requires verified launch and retirement custody")
+
 type CanonicalRunPlacement struct {
 	db        *sql.DB
 	requester canonicalRequester
 	config    CanonicalPlacementConfig
+	custody   canonicalExecutionCustody
 }
 
 func NewCanonicalRunPlacement(db *sql.DB, nc *nats.Conn, config CanonicalPlacementConfig) (*CanonicalRunPlacement, error) {
@@ -296,6 +307,9 @@ func (p *CanonicalRunPlacement) Execute(ctx context.Context, runID string, execu
 	if p == nil || p.requester == nil || p.db == nil || !p.config.valid() || runID == "" || token == "" || execute == nil {
 		return errors.New("canonical placement requires an owned execution lease")
 	}
+	if p.custody == nil {
+		return ErrCanonicalCustodyUnavailable
+	}
 	workspaceID, err := p.requireOwnedRun(ctx, runID, token)
 	if err != nil {
 		return err
@@ -319,6 +333,25 @@ func (p *CanonicalRunPlacement) Execute(ctx context.Context, runID string, execu
 	}
 	if currentWorkspace != workspaceID {
 		return errors.New("local workspace changed during placement admission")
+	}
+	binding := canonicalCustodyBinding{RunID: runID, WorkspaceID: workspaceID, Fence: f}
+	if _, err := placementRenewDelay(time.Now(), r.ExpiresAtMS); err != nil {
+		return err
+	}
+	pinCtx, stopPin := context.WithTimeout(ctx, placementCallTimeout)
+	pinErr := p.custody.PinBeforeLaunch(pinCtx, binding)
+	pinContextErr := pinCtx.Err()
+	stopPin()
+	if err := errors.Join(pinErr, pinContextErr); err != nil {
+		// If custody is uncertain, do not launch or try to clear the pin.
+		return fmt.Errorf("canonical durable launch pin not confirmed: %w", err)
+	}
+	currentWorkspace, err = p.requireOwnedRun(ctx, runID, token)
+	if err != nil {
+		return err
+	}
+	if currentWorkspace != workspaceID {
+		return errors.New("local workspace changed while committing the durable launch pin")
 	}
 	delay, err := placementRenewDelay(time.Now(), r.ExpiresAtMS)
 	if err != nil {
@@ -378,15 +411,17 @@ func (p *CanonicalRunPlacement) Execute(ctx context.Context, runID string, execu
 	if executionErr != nil || renewErr != nil {
 		return errors.Join(executionErr, renewErr)
 	}
-	// Only a known completed callback may release its exact reservation.
-	var release releaseResponse
+	// The callback returning only makes this eligible for verification. The
+	// retirement authority must close further launches, establish that the exact
+	// pinned workload is quiescent and settle its fence. Never issue an ordinary
+	// release RPC or treat expiry as evidence that the worker stopped.
 	cleanup, stop := context.WithTimeout(context.Background(), placementCallTimeout)
 	defer stop()
-	if err := p.rpc(cleanup, releaseSubject, reservationCheck{f}, &release); err != nil {
-		return err
+	if err := p.custody.VerifyAndRetire(cleanup, binding); err != nil {
+		return fmt.Errorf("canonical retirement not confirmed; reconciliation required: %w", err)
 	}
-	if !release.Released || release.Error != nil {
-		return errors.New("canonical placement exact release was not confirmed")
+	if err := cleanup.Err(); err != nil {
+		return fmt.Errorf("canonical retirement outcome uncertain; reconciliation required: %w", err)
 	}
 	return nil
 }

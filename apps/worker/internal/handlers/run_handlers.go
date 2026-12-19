@@ -467,6 +467,10 @@ func (h *RunHandler) HandleRunTriggered(msg *nats.Msg) error {
 		return fmt.Errorf("run executor is not configured")
 	}
 
+	if h.placement != nil && h.placement.custody == nil {
+		return ErrCanonicalCustodyUnavailable
+	}
+
 	h.logger.Info("executing triggered run", "run_id", event.RunID, "task_id", event.TaskID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()

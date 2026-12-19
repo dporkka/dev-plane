@@ -13,7 +13,7 @@ func TestCanonicalPlacementRejectsPersistedDockerWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &placementFixture{t: t}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	manager := NewRunLeaseManager(db, nil)
 	called := false
 	err := manager.Execute(context.Background(), "run-1", func(ctx context.Context) error {
@@ -31,7 +31,7 @@ func TestCanonicalPlacementDoesNotLaunchWithoutRenewalMargin(t *testing.T) {
 		r.ExpiresAtMS = uint64(time.Now().Add(6 * time.Second).UnixMilli())
 		f.mutate = nil
 	}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	manager := NewRunLeaseManager(db, nil)
 	unsafeLaunch := false
 	err := manager.Execute(context.Background(), "run-1", func(ctx context.Context) error {
@@ -73,7 +73,7 @@ func TestCanonicalPlacementRejectsChangedWorkspace(t *testing.T) {
 		}
 		f.mutate = nil
 	}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	called := false
 	err := NewRunLeaseManager(db, nil).Execute(context.Background(), "run-1", func(ctx context.Context) error {
 		return gate.Execute(ctx, "run-1", func(context.Context) error { called = true; return nil })
@@ -90,7 +90,7 @@ func TestCanonicalPlacementCancelsOnEarlyRenewalFailure(t *testing.T) {
 		r.ExpiresAtMS = uint64(time.Now().Add(13 * time.Second).UnixMilli())
 		f.mutate = func(next *placementReservation) { next.ExpiresAtMS = 1 }
 	}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	start := time.Now()
