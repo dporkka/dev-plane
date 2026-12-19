@@ -13,6 +13,22 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+const releaseSubject = "nlc.placement.reservation.release"
+
+type placementCustodyFixture struct {
+	pinned, retired   []canonicalCustodyBinding
+	pinErr, retireErr error
+}
+
+func (f *placementCustodyFixture) PinBeforeLaunch(_ context.Context, b canonicalCustodyBinding) error {
+	f.pinned = append(f.pinned, b)
+	return f.pinErr
+}
+func (f *placementCustodyFixture) VerifyAndRetire(_ context.Context, b canonicalCustodyBinding) error {
+	f.retired = append(f.retired, b)
+	return f.retireErr
+}
+
 type placementFixture struct {
 	t         *testing.T
 	mutate    func(*placementReservation)
@@ -54,7 +70,7 @@ func (f *placementFixture) RequestWithContext(_ context.Context, subject string,
 		}
 		f.fence = r.fence()
 		reply = acquireResponse{Reservation: &r}
-	case validateSubject, releaseSubject:
+	case validateSubject:
 		var req reservationCheck
 		if err := json.Unmarshal(payload, &req); err != nil {
 			return nil, err
@@ -62,11 +78,7 @@ func (f *placementFixture) RequestWithContext(_ context.Context, subject string,
 		if req.Fence != f.fence {
 			f.t.Fatalf("wrong fence in request: %+v", req.Fence)
 		}
-		if subject == validateSubject {
-			reply = checkResponse{Valid: !f.denied}
-		} else {
-			reply = releaseResponse{Released: true}
-		}
+		reply = checkResponse{Valid: !f.denied}
 	default:
 		return nil, errors.New("unexpected fixture subject")
 	}
@@ -97,7 +109,7 @@ func placementDB(t *testing.T) *sql.DB {
 func TestCanonicalPlacementRequiresExecutionLease(t *testing.T) {
 	db := placementDB(t)
 	f := &placementFixture{t: t}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	called := false
 	err := gate.Execute(context.Background(), "run-1", func(context.Context) error { called = true; return nil })
 	if err == nil || called || len(f.requested) != 0 {
@@ -107,7 +119,7 @@ func TestCanonicalPlacementRequiresExecutionLease(t *testing.T) {
 func TestCanonicalPlacementBindsActualLeaseAndPersistsReceiptBeforeExecutor(t *testing.T) {
 	db := placementDB(t)
 	f := &placementFixture{t: t}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	manager := NewRunLeaseManager(db, nil)
 	calls := 0
 	err := manager.Execute(context.Background(), "run-1", func(ctx context.Context) error {
@@ -127,7 +139,7 @@ func TestCanonicalPlacementBindsActualLeaseAndPersistsReceiptBeforeExecutor(t *t
 	if err != nil || calls != 1 {
 		t.Fatalf("execute calls=%d error=%v", calls, err)
 	}
-	want := []string{acquireSubject, validateSubject, validateSubject, releaseSubject}
+	want := []string{acquireSubject, validateSubject, validateSubject}
 	if strings.Join(f.requested, ",") != strings.Join(want, ",") {
 		t.Fatalf("broker requests %v want %v", f.requested, want)
 	}
@@ -145,7 +157,7 @@ func TestCanonicalPlacementRejectsMismatchedResponse(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &placementFixture{t: t, mutate: mutate}
-			gate := &CanonicalRunPlacement{requester: f, config: placementConfigFixture()}
+			gate := &CanonicalRunPlacement{requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 			if _, err := gate.acquire(context.Background(), gate.request("run-1", "fixture-token"), nil); err == nil {
 				t.Fatal("mismatched reply accepted")
 			}
@@ -154,7 +166,7 @@ func TestCanonicalPlacementRejectsMismatchedResponse(t *testing.T) {
 }
 func TestCanonicalPlacementRejectsNewTenureAndDeniedValidation(t *testing.T) {
 	f := &placementFixture{t: t}
-	gate := &CanonicalRunPlacement{requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	req := gate.request("run-1", "fixture-token")
 	r, err := gate.acquire(context.Background(), req, nil)
 	if err != nil {
@@ -178,7 +190,7 @@ func TestCanonicalPlacementRejectsForeignDatabaseLeaseEvenWithValidFixtureReply(
 		t.Fatal(err)
 	}
 	f := &placementFixture{t: t}
-	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{db: db, requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	called := false
 	ctx := context.WithValue(context.Background(), runLeaseTokenKey{}, "foreign")
 	err := gate.Execute(ctx, "run-1", func(context.Context) error { called = true; return nil })
@@ -189,7 +201,7 @@ func TestCanonicalPlacementRejectsForeignDatabaseLeaseEvenWithValidFixtureReply(
 
 func TestCanonicalPlacementRenewsByExactFenceWithoutAcquiringAgain(t *testing.T) {
 	f := &placementFixture{t: t}
-	gate := &CanonicalRunPlacement{requester: f, config: placementConfigFixture()}
+	gate := &CanonicalRunPlacement{requester: f, config: placementConfigFixture(), custody: &placementCustodyFixture{}}
 	req := gate.request("run-1", "fixture-token")
 	r, err := gate.acquire(context.Background(), req, nil)
 	if err != nil {

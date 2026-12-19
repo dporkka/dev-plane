@@ -17,14 +17,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -71,6 +68,14 @@ func runWorker() int {
 		placementCreds       = flag.String("canonical-placement-credentials", os.Getenv("DEV_PLANE_CANONICAL_PLACEMENT_CREDENTIALS"), "Dedicated placement controller credentials file path (never worker inventory credentials)")
 	)
 	flag.Parse()
+
+	// Refuse any canonical opt-in before opening connections or accepting work.
+	// No reviewed host-to-controller custody adapter is wired into this binary.
+	// A partial configuration must not silently fall back to a legacy executor.
+	if *placementConfigPath != "" || *placementURL != "" || *placementCreds != "" {
+		logger.Error("canonical placement startup blocked", "error", handlers.ErrCanonicalCustodyUnavailable)
+		return 1
+	}
 
 	if *dbURL == "" {
 		*dbURL = "file:/tmp/ai-dev-control-plane.db"
@@ -183,43 +188,6 @@ func runWorker() int {
 		runHandler.WithRunLease(lease)
 		go lease.RunReviewSweep(ctx, time.Minute)
 		logger.Info("run liveness leases enabled (expired runs flagged for manual review; no replay)")
-	}
-	if *placementConfigPath != "" {
-		// This is a dedicated, local, bounded build executor, not an
-		// automatic remote dispatch or an alternative scheduler.
-		if !*runLeaseEnabled || *schedulerMaxParallel != 1 || runtimeProviderName != "local" || *placementCreds == "" || *schedulerCPU <= 0 || math.IsNaN(*schedulerCPU) || math.IsInf(*schedulerCPU, 0) || *schedulerMemoryMB <= 0 {
-			logger.Error("canonical placement requires run lease, one local executor and dedicated credentials")
-			return 1
-		}
-		parsed, err := url.Parse(*placementURL)
-		if err != nil || parsed.Scheme != "tls" || parsed.User != nil || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-			logger.Error("canonical placement requires a trusted TLS broker URL without embedded credentials")
-			return 1
-		}
-		raw, err := os.ReadFile(*placementConfigPath)
-		if err != nil {
-			logger.Error("cannot read canonical placement config")
-			return 1
-		}
-		var config handlers.CanonicalPlacementConfig
-		if err := json.Unmarshal(raw, &config); err != nil || config.VCPU == 0 || config.MemoryMB == 0 || config.DiskGB == 0 ||
-			float64(config.VCPU) < *schedulerCPU || config.MemoryMB < uint64(*schedulerMemoryMB) {
-			logger.Error("invalid or insufficient canonical placement capacity")
-			return 1
-		}
-		conn, err := nats.Connect(*placementURL, nats.UserCredentials(*placementCreds), nats.CustomInboxPrefix("_INBOX.devplane-placement"), nats.Timeout(5*time.Second))
-		if err != nil {
-			logger.Error("canonical placement broker connection failed")
-			return 1
-		}
-		defer conn.Close()
-		gate, err := handlers.NewCanonicalRunPlacement(database.DB, conn, config)
-		if err != nil {
-			logger.Error("invalid canonical placement configuration")
-			return 1
-		}
-		runHandler.WithCanonicalPlacement(gate)
-		logger.Info("canonical placement gate enabled (dedicated local build executor)")
 	}
 	approvalHandler := handlers.NewApprovalHandler(database.DB, logger, eventBus)
 	notificationHandler := handlers.NewNotificationHandler(database.DB, logger, eventBus).WithKeyring(keyring)
