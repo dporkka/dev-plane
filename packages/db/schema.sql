@@ -733,3 +733,28 @@ CREATE TABLE scheduler_dispatch_assignments (
  UNIQUE(ci_repository,ci_pipeline_id,ci_run_id,ci_job_id,ci_attempt_id),
  FOREIGN KEY(worker_id,reservation_id) REFERENCES worker_dispatch_bindings(worker_id,reservation_id)
 );
+CREATE TABLE artifact_ci_resources (
+ worker_id TEXT NOT NULL,
+ resource_id TEXT NOT NULL,
+ reservation_id TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('registered','qualified','claimed','uncertain')),
+ evidence_sha256 TEXT,
+ maintenance_generation BIGINT CHECK(maintenance_generation>0),
+ claim_token TEXT,
+ PRIMARY KEY(worker_id,resource_id),
+ FOREIGN KEY(worker_id,reservation_id) REFERENCES artifact_dispatch_runs(worker_id,reservation_id),
+ CHECK ((state='registered' AND evidence_sha256 IS NULL) OR (state<>'registered' AND evidence_sha256 IS NOT NULL)),
+ CHECK ((state IN ('claimed','uncertain') AND maintenance_generation IS NOT NULL AND claim_token IS NOT NULL) OR (state IN ('registered','qualified') AND maintenance_generation IS NULL AND claim_token IS NULL))
+);
+CREATE INDEX idx_artifact_ci_resources_worker_state ON artifact_ci_resources(worker_id,state);
+CREATE TABLE scheduler_terminal_receipts (
+ worker_id TEXT NOT NULL,
+ reservation_id TEXT NOT NULL,
+ receipt_sha256 TEXT NOT NULL UNIQUE,
+ receipt_json TEXT NOT NULL,
+ outcome TEXT NOT NULL CHECK(outcome IN ('passed','tests_failed')),
+ finished_at_ms BIGINT NOT NULL,
+ recorded_at_ms BIGINT NOT NULL,
+ PRIMARY KEY(worker_id,reservation_id),
+ FOREIGN KEY(worker_id,reservation_id) REFERENCES scheduler_dispatch_assignments(worker_id,reservation_id)
+);

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func exerciseArtifactRunBinding(t *testing.T, a *DB) {
+func exerciseArtifactRunBinding(t *testing.T, a *DB, maintenance ...bool) {
 	t.Helper()
 	ctx := context.Background()
 	id := fmt.Sprintf("artifact-bind-%d", time.Now().UnixNano())
@@ -133,6 +133,10 @@ func exerciseArtifactRunBinding(t *testing.T, a *DB) {
 	}
 	run4 := ids[8]
 	exec("INSERT INTO agent_runs(id,task_id,status,execution_lease_token,execution_lease_expires_at) VALUES($1,$2,'running','lease',$3)", run4, task, time.Now().UTC().Add(time.Hour))
+	if len(maintenance) > 0 && maintenance[0] {
+		exerciseArtifactMaintenanceOwnership(t, a, id, run4, repo, org, observe)
+		return
+	}
 	exerciseDurableAssignment(t, a, id, run4, org, repo, h)
 }
 func TestArtifactDispatchBindingSQLite(t *testing.T) {
