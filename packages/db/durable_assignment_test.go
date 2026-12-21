@@ -137,6 +137,7 @@ func exerciseDurableAssignment(t *testing.T, a *DB, id, run, org, repo, digest s
 	if request(id, digest) != 409 {
 		t.Fatal("replay accepted")
 	}
+	completedAssignment := y
 	if revoke == nil {
 		z := issue("durable-after-revoke", "attempt-new")
 		if e := a.IssueDispatchAssignment(ctx, z); e != nil {
@@ -146,6 +147,7 @@ func exerciseDurableAssignment(t *testing.T, a *DB, id, run, org, repo, digest s
 			t.Fatal(e)
 		}
 		check(z.ReservationID, "consumed", "dispatched")
+		completedAssignment = z
 	}
-
+	exerciseTerminalReceipt(t, a, completedAssignment, key)
 }

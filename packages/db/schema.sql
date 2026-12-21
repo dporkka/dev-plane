@@ -747,3 +747,14 @@ CREATE TABLE artifact_ci_resources (
  CHECK ((state IN ('claimed','uncertain') AND maintenance_generation IS NOT NULL AND claim_token IS NOT NULL) OR (state IN ('registered','qualified') AND maintenance_generation IS NULL AND claim_token IS NULL))
 );
 CREATE INDEX idx_artifact_ci_resources_worker_state ON artifact_ci_resources(worker_id,state);
+CREATE TABLE scheduler_terminal_receipts (
+ worker_id TEXT NOT NULL,
+ reservation_id TEXT NOT NULL,
+ receipt_sha256 TEXT NOT NULL UNIQUE,
+ receipt_json TEXT NOT NULL,
+ outcome TEXT NOT NULL CHECK(outcome IN ('passed','tests_failed')),
+ finished_at_ms BIGINT NOT NULL,
+ recorded_at_ms BIGINT NOT NULL,
+ PRIMARY KEY(worker_id,reservation_id),
+ FOREIGN KEY(worker_id,reservation_id) REFERENCES scheduler_dispatch_assignments(worker_id,reservation_id)
+);

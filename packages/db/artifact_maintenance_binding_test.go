@@ -90,9 +90,17 @@ func exerciseArtifactMaintenanceOwnership(t *testing.T, a *DB, id, run, repo, or
 		must(a.FinishWorkerDispatch(ctx, id, r, 2, true))
 	}
 	deny("managed completion requires terminal authority", a.FinishWorkerDispatch(ctx, id, "managed", 2, true))
-	// Test-only simulation of a future verified terminal receipt. No
-	// production completion path exists, and the real legacy API denied it.
-	exec("UPDATE worker_dispatch_reservations SET status='completed' WHERE worker_id=$1 AND reservation_id='managed'", id)
+	// Complete via the actual signed terminal receipt path, not a direct
+	// reservation status mutation. The signer is a disposable fixture.
+	r.State = rp.CIStateTerminal
+	r.Outcome = rp.CIOutcomePassed
+	exit := 0
+	r.ExitCode = &exit
+	r.StartedAt = r.AssignedAt
+	r.FinishedAt = time.Now().UTC()
+	terminal, e := rp.SignRemoteCIReceipt(r, x.Policy.SignerKeyID, key)
+	must(e)
+	must(a.CompleteAssignedDispatch(ctx, id, "managed", 2, h, x.Policy, x.Receipt, terminal))
 	must(a.TransitionBoundWorker(ctx, id, 2, scheduler.WorkerDraining))
 	observe(3, 3)
 	must(a.TransitionBoundWorker(ctx, id, 3, scheduler.WorkerMaintenance))
