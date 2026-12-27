@@ -212,7 +212,11 @@ func ciCheck(inv inventory) Check {
 	check := Check{ID: "ci", Title: "Continuous integration"}
 	evidence := make([]string, 0)
 	for name := range inv.files {
-		if (strings.HasPrefix(name, ".github/workflows/") && (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml"))) ||
+		yaml := strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")
+		// Woodpecker's default multi-workflow directory reads only direct YAML files.
+		// Presence is an advisory configuration signal, not execution evidence.
+		if (strings.HasPrefix(name, ".github/workflows/") && yaml) ||
+			(path.Dir(name) == ".woodpecker" && yaml) ||
 			name == ".woodpecker.yml" || name == ".woodpecker.yaml" || name == ".gitlab-ci.yml" ||
 			name == "Jenkinsfile" || name == ".circleci/config.yml" {
 			evidence = append(evidence, name)
