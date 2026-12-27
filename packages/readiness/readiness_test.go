@@ -1,6 +1,7 @@
 package readiness
 
 import (
+	"io/fs"
 	"testing"
 	"testing/fstest"
 )
@@ -123,5 +124,20 @@ func TestInspectWoodpeckerWorkflowDirectory(t *testing.T) {
 				t.Fatalf("unexpected evidence: %v", check.Evidence)
 			}
 		})
+	}
+}
+
+func TestInspectIgnoresWoodpeckerWorkflowSymlink(t *testing.T) {
+	repo := fstest.MapFS{
+		".woodpecker/quality.yaml": {Mode: fs.ModeSymlink | 0777, Data: []byte("../shared.yaml")},
+		"shared.yaml":              {Data: []byte("steps: []")},
+	}
+	report, err := Inspect(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := findCheck(t, report, "ci")
+	if check.Status != StatusAttention || len(check.Evidence) != 0 {
+		t.Fatalf("symlink is not a regular workflow: %+v", check)
 	}
 }
