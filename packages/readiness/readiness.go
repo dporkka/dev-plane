@@ -32,11 +32,11 @@ type Report struct {
 }
 
 type inventory struct {
-	files map[string]struct{}
+	files map[string]fs.FileMode
 }
 
 func Inspect(repo fs.FS) (Report, error) {
-	inv := inventory{files: map[string]struct{}{}}
+	inv := inventory{files: map[string]fs.FileMode{}}
 	if err := fs.WalkDir(repo, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -48,7 +48,7 @@ func Inspect(repo fs.FS) (Report, error) {
 			}
 			return nil
 		}
-		inv.files[path.Clean(name)] = struct{}{}
+		inv.files[path.Clean(name)] = entry.Type()
 		return nil
 	}); err != nil {
 		return Report{}, fmt.Errorf("walk repository: %w", err)
@@ -211,8 +211,12 @@ func environmentCheck(repo fs.FS, inv inventory) Check {
 func ciCheck(inv inventory) Check {
 	check := Check{ID: "ci", Title: "Continuous integration"}
 	evidence := make([]string, 0)
-	for name := range inv.files {
-		if (strings.HasPrefix(name, ".github/workflows/") && (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml"))) ||
+	for name, mode := range inv.files {
+		yaml := strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")
+		// Woodpecker's default multi-workflow directory reads only direct YAML files.
+		// Presence is an advisory configuration signal, not execution evidence.
+		if (strings.HasPrefix(name, ".github/workflows/") && yaml) ||
+			(path.Dir(name) == ".woodpecker" && yaml && mode.IsRegular()) ||
 			name == ".woodpecker.yml" || name == ".woodpecker.yaml" || name == ".gitlab-ci.yml" ||
 			name == "Jenkinsfile" || name == ".circleci/config.yml" {
 			evidence = append(evidence, name)

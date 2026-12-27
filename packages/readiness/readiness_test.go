@@ -1,6 +1,7 @@
 package readiness
 
 import (
+	"io/fs"
 	"testing"
 	"testing/fstest"
 )
@@ -87,4 +88,56 @@ func findCheck(t *testing.T, report Report, id string) Check {
 	}
 	t.Fatalf("check %q not found", id)
 	return Check{}
+}
+
+func TestInspectWoodpeckerWorkflowDirectory(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		files []string
+		want  Status
+	}{
+		{"direct workflows", []string{".woodpecker/quality.yml", ".woodpecker/browser.yaml"}, StatusReady},
+		{"root yml", []string{".woodpecker.yml"}, StatusReady},
+		{"root yaml", []string{".woodpecker.yaml"}, StatusReady},
+		{"nested ignored", []string{".woodpecker/templates/test.yaml"}, StatusAttention},
+		{"non-yaml ignored", []string{".woodpecker/README.md", ".woodpecker/test.json"}, StatusAttention},
+		{"dagger definition alone", []string{"dagger.json", ".dagger/main.go"}, StatusAttention},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := fstest.MapFS{
+				"Makefile": {Data: []byte("test:\n\tgo test ./...\nlint:\n\tgo vet ./...\n")},
+				"go.mod":   {Data: []byte("module example.com/repo\n")},
+				"go.sum":   {Data: []byte("fixture")},
+			}
+			for _, name := range tt.files {
+				repo[name] = &fstest.MapFile{Data: []byte("fixture")}
+			}
+			report, err := Inspect(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := findCheck(t, report, "ci")
+			if check.Status != tt.want {
+				t.Fatalf("ci status = %q; want %q; evidence %v", check.Status, tt.want, check.Evidence)
+			}
+			if tt.want == StatusAttention && len(check.Evidence) != 0 {
+				t.Fatalf("unexpected evidence: %v", check.Evidence)
+			}
+		})
+	}
+}
+
+func TestInspectIgnoresWoodpeckerWorkflowSymlink(t *testing.T) {
+	repo := fstest.MapFS{
+		".woodpecker/quality.yaml": {Mode: fs.ModeSymlink | 0777, Data: []byte("../shared.yaml")},
+		"shared.yaml":              {Data: []byte("steps: []")},
+	}
+	report, err := Inspect(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := findCheck(t, report, "ci")
+	if check.Status != StatusAttention || len(check.Evidence) != 0 {
+		t.Fatalf("symlink is not a regular workflow: %+v", check)
+	}
 }
