@@ -395,8 +395,8 @@ func runtimeRunTests(ctx context.Context, provider runtimes.Provider, sessionID 
 		testCommand = runtimeDetectTestCommand(ctx, provider, sessionID)
 		if testCommand == "" {
 			// A failed manifest read looks the same as a missing manifest, so
-			// check the runtime answers before reporting there is no command.
-			if err := runtimeCheckReachable(ctx, provider, sessionID); err != nil {
+			// confirm from a listing before reporting there is no command.
+			if err := runtimeConfirmNoManifest(ctx, provider, sessionID); err != nil {
 				return nil, fmt.Errorf("detect test command: %w", err)
 			}
 			return tools.UnverifiedTestResult()
@@ -460,19 +460,22 @@ func runtimeDetectProjectShape(ctx context.Context, provider runtimes.Provider, 
 	return "unknown", ""
 }
 
+// runtimeTestManifests maps a manifest file to the test command it implies.
+var runtimeTestManifests = []struct {
+	file    string
+	command string
+}{
+	{"go.mod", "go test ./..."},
+	{"package.json", "npm test"},
+	{"Cargo.toml", "cargo test"},
+	{"requirements.txt", "python -m pytest"},
+	{"pyproject.toml", "pytest"},
+	{"pom.xml", "mvn test"},
+	{"build.gradle", "./gradlew test"},
+}
+
 func runtimeDetectTestCommand(ctx context.Context, provider runtimes.Provider, sessionID string) string {
-	for _, candidate := range []struct {
-		file    string
-		command string
-	}{
-		{"go.mod", "go test ./..."},
-		{"package.json", "npm test"},
-		{"Cargo.toml", "cargo test"},
-		{"requirements.txt", "python -m pytest"},
-		{"pyproject.toml", "pytest"},
-		{"pom.xml", "mvn test"},
-		{"build.gradle", "./gradlew test"},
-	} {
+	for _, candidate := range runtimeTestManifests {
 		if _, err := provider.ReadFile(ctx, sessionID, candidate.file); err == nil {
 			return candidate.command
 		}
@@ -480,13 +483,22 @@ func runtimeDetectTestCommand(ctx context.Context, provider runtimes.Provider, s
 	return ""
 }
 
-func runtimeCheckReachable(ctx context.Context, provider runtimes.Provider, sessionID string) error {
-	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{Args: []string{"pwd"}, Timeout: 30 * time.Second})
+// runtimeConfirmNoManifest returns an error if the workspace cannot be listed,
+// or if it lists a test manifest that detection failed to read.
+func runtimeConfirmNoManifest(ctx context.Context, provider runtimes.Provider, sessionID string) error {
+	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{Args: []string{"ls", "-1A"}, Timeout: 30 * time.Second})
 	if err != nil {
 		return fmt.Errorf("runtime unreachable: %w", err)
 	}
 	if result.ExitCode != 0 {
-		return fmt.Errorf("runtime unreachable: probe exited %d: %s", result.ExitCode, truncateRuntimeString(result.Stderr, 500))
+		return fmt.Errorf("list workspace: exit %d: %s", result.ExitCode, truncateRuntimeString(result.Stderr, 500))
+	}
+	for _, name := range strings.Split(result.Stdout, "\n") {
+		for _, candidate := range runtimeTestManifests {
+			if name == candidate.file {
+				return fmt.Errorf("could not read %s", name)
+			}
+		}
 	}
 	return nil
 }

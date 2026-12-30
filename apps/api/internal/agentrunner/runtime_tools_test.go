@@ -100,6 +100,16 @@ func TestRuntimeRunTestsUnreachableRuntimeIsAnError(t *testing.T) {
 	}
 }
 
+func TestRuntimeRunTestsUnreadableManifestIsAnError(t *testing.T) {
+	// go.mod is listed, but reading it fails.
+	provider := &fakeRuntimeProvider{commandResult: &runtimes.CommandResult{Stdout: "README.md\ngo.mod\n"}}
+
+	output, err := runtimeRunTests(context.Background(), provider, "runtime-1", json.RawMessage(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("runtimeRunTests() = %s, %v; want an error naming go.mod", output, err)
+	}
+}
+
 func TestRuntimeRunTestsWithoutTestCommandIsUnverified(t *testing.T) {
 	sessionID := "runtime-1"
 	provider := &fakeRuntimeProvider{
@@ -122,9 +132,9 @@ func TestRuntimeRunTestsWithoutTestCommandIsUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executeTool() error: %v", err)
 	}
-	// Only the reachability probe may run; no test command.
-	if len(provider.commands) != 1 || strings.Join(provider.commands[0].Args, " ") != "pwd" {
-		t.Fatalf("commands = %#v, want only the pwd probe", provider.commands)
+	// Only the workspace listing may run; no test command.
+	if len(provider.commands) != 1 || strings.Join(provider.commands[0].Args, " ") != "ls -1A" {
+		t.Fatalf("commands = %#v, want only the workspace listing", provider.commands)
 	}
 	var decoded map[string]any
 	if err := json.Unmarshal(output, &decoded); err != nil {
