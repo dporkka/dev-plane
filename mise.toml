@@ -1,6 +1,6 @@
 [tools]
 # Keep development Go identical to the root go.work toolchain.
-go = "1.26.8"
+go = "1.26.12"
 node = "24"
 
 [tasks.doctor]
