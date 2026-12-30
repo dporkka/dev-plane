@@ -185,7 +185,7 @@ func (t *WorkspaceTools) SearchFiles(ctx context.Context, workspacePath string, 
 				relPath = parts[0]
 			}
 			var lineNum int
-			fmt.Sscanf(parts[1], "%d", &lineNum)
+			_, _ = fmt.Sscanf(parts[1], "%d", &lineNum)
 			results = append(results, searchResult{
 				File:    relPath,
 				Line:    lineNum,
@@ -272,7 +272,7 @@ func (t *WorkspaceTools) ApplyPatch(ctx context.Context, workspacePath string, i
 	if err := os.WriteFile(patchFile, []byte(req.Patch), 0644); err != nil {
 		return nil, fmt.Errorf("write patch file: %w", err)
 	}
-	defer os.Remove(patchFile)
+	defer func() { _ = os.Remove(patchFile) }()
 
 	// Try git apply first, then fall back to patch command
 	cmd := exec.CommandContext(ctx, "git", "-C", workspacePath, "apply", "--check", patchFile)
