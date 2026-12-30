@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-dev-control-plane/api/internal/tools"
 	"github.com/ai-dev-control-plane/models"
 	"github.com/ai-dev-control-plane/runtimes"
 )
@@ -393,6 +394,9 @@ func runtimeRunTests(ctx context.Context, provider runtimes.Provider, sessionID 
 	if testCommand == "" {
 		testCommand = runtimeDetectTestCommand(ctx, provider, sessionID)
 	}
+	if testCommand == "" {
+		return tools.UnverifiedTestResult()
+	}
 	if err := rejectDangerousRuntimeCommand(testCommand); err != nil {
 		return nil, err
 	}
@@ -412,6 +416,7 @@ func runtimeRunTests(ctx context.Context, provider runtimes.Provider, sessionID 
 	output := truncateRuntimeString(result.Stdout+result.Stderr, 50000)
 	total, failed, skipped := runtimeParseTestCounts(output)
 	return json.Marshal(map[string]any{
+		"status":      tools.TestStatus(result.ExitCode == 0),
 		"passed":      result.ExitCode == 0,
 		"total":       total,
 		"failed":      failed,
@@ -467,7 +472,7 @@ func runtimeDetectTestCommand(ctx context.Context, provider runtimes.Provider, s
 			return candidate.command
 		}
 	}
-	return "echo 'No test command detected'"
+	return ""
 }
 
 func runtimeExtractFilesFromPatch(patch string) []string {

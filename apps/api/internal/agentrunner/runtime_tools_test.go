@@ -85,6 +85,40 @@ func TestRuntimeRunTestsDetectsCommandThroughProvider(t *testing.T) {
 	}
 }
 
+func TestRuntimeRunTestsWithoutTestCommandIsUnverified(t *testing.T) {
+	sessionID := "runtime-1"
+	provider := &fakeRuntimeProvider{
+		files:         map[string][]byte{},
+		commandResult: &runtimes.CommandResult{ExitCode: 0},
+	}
+	runner := NewRunner(nil, tools.NewWorkspaceTools(slog.Default()), allowAllPolicies(), nil, nil, slog.Default()).
+		WithRuntimeProvider("docker", provider)
+
+	workspace := &models.Workspace{
+		ID:               "ws-1",
+		RuntimeProvider:  "docker",
+		RuntimeSessionID: &sessionID,
+		Status:           models.WorkspaceStatusReady,
+	}
+	run := &models.AgentRun{ID: "run-1", AgentRole: models.AgentRoleImplementer}
+	task := &models.Task{ID: "task-1", Title: "test"}
+
+	output, err := runner.executeTool(context.Background(), run, task, workspace, "", "run_tests", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("executeTool() error: %v", err)
+	}
+	if len(provider.commands) != 0 {
+		t.Fatalf("commands = %#v, want none", provider.commands)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(output, &decoded); err != nil {
+		t.Fatalf("decode output: %v", err)
+	}
+	if decoded["passed"] != false || decoded["status"] != "unverified" {
+		t.Fatalf("passed = %v, status = %v; want false, unverified", decoded["passed"], decoded["status"])
+	}
+}
+
 func TestRuntimeListDirectorySendsValidShellCommand(t *testing.T) {
 	sessionID := "runtime-1"
 	provider := &fakeRuntimeProvider{
