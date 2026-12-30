@@ -135,15 +135,16 @@ func (p *LocalProvider) ExecuteCommand(ctx context.Context, sessionID string, cm
 	defer cancel()
 
 	var execCmd *exec.Cmd
-	if len(cmd.Args) > 0 {
+	switch {
+	case len(cmd.Args) > 0:
 		if err := ValidateCommandArgs(cmd.Args); err != nil {
 			return nil, fmt.Errorf("invalid command args: %w", err)
 		}
 		execCmd = exec.CommandContext(ctx, cmd.Args[0], cmd.Args[1:]...)
-	} else if cmd.UnsafeShell {
+	case cmd.UnsafeShell:
 		// Trusted system callers may pass a raw shell string.
 		execCmd = exec.CommandContext(ctx, "sh", "-c", cmd.Command)
-	} else {
+	default:
 		// Fallback for legacy callers that still provide a shell string.
 		// Reject obvious shell metacharacters before invoking the shell.
 		if _, err := ParseCommandString(cmd.Command); err != nil {
@@ -170,8 +171,10 @@ func (p *LocalProvider) ExecuteCommand(ctx context.Context, sessionID string, cm
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			exitCode = exitErr.ExitCode()
 		} else if ctx.Err() == context.DeadlineExceeded {
-			exitCode = -1
 			return nil, fmt.Errorf("%w after %v", ErrCommandTimeout, timeout)
+		} else {
+			// The command never ran, so there is no exit code to report.
+			return nil, fmt.Errorf("run command: %w", err)
 		}
 	}
 
