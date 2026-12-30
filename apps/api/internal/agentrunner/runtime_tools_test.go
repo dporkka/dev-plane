@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -82,6 +83,65 @@ func TestRuntimeRunTestsDetectsCommandThroughProvider(t *testing.T) {
 	}
 	if decoded["passed"] != true {
 		t.Fatalf("passed = %v, want true", decoded["passed"])
+	}
+}
+
+func TestRuntimeRunTestsUnreachableRuntimeIsAnError(t *testing.T) {
+	for name, provider := range map[string]*fakeRuntimeProvider{
+		"command fails":          {commandErr: errors.New("runner unreachable")},
+		"command exits non-zero": {commandResult: &runtimes.CommandResult{ExitCode: 1, Stderr: "No such container"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := runtimeRunTests(context.Background(), provider, "runtime-1", json.RawMessage(`{}`))
+			if err == nil {
+				t.Fatalf("runtimeRunTests() = %s, want an error", output)
+			}
+		})
+	}
+}
+
+func TestRuntimeRunTestsUnreadableManifestIsAnError(t *testing.T) {
+	// go.mod is listed, but reading it fails.
+	provider := &fakeRuntimeProvider{commandResult: &runtimes.CommandResult{Stdout: "README.md\ngo.mod\n"}}
+
+	output, err := runtimeRunTests(context.Background(), provider, "runtime-1", json.RawMessage(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("runtimeRunTests() = %s, %v; want an error naming go.mod", output, err)
+	}
+}
+
+func TestRuntimeRunTestsWithoutTestCommandIsUnverified(t *testing.T) {
+	sessionID := "runtime-1"
+	provider := &fakeRuntimeProvider{
+		files:         map[string][]byte{},
+		commandResult: &runtimes.CommandResult{ExitCode: 0},
+	}
+	runner := NewRunner(nil, tools.NewWorkspaceTools(slog.Default()), allowAllPolicies(), nil, nil, slog.Default()).
+		WithRuntimeProvider("docker", provider)
+
+	workspace := &models.Workspace{
+		ID:               "ws-1",
+		RuntimeProvider:  "docker",
+		RuntimeSessionID: &sessionID,
+		Status:           models.WorkspaceStatusReady,
+	}
+	run := &models.AgentRun{ID: "run-1", AgentRole: models.AgentRoleImplementer}
+	task := &models.Task{ID: "task-1", Title: "test"}
+
+	output, err := runner.executeTool(context.Background(), run, task, workspace, "", "run_tests", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("executeTool() error: %v", err)
+	}
+	// Only the workspace listing may run; no test command.
+	if len(provider.commands) != 1 || strings.Join(provider.commands[0].Args, " ") != "ls -1A" {
+		t.Fatalf("commands = %#v, want only the workspace listing", provider.commands)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(output, &decoded); err != nil {
+		t.Fatalf("decode output: %v", err)
+	}
+	if decoded["passed"] != false || decoded["status"] != "unverified" {
+		t.Fatalf("passed = %v, status = %v; want false, unverified", decoded["passed"], decoded["status"])
 	}
 }
 
@@ -188,6 +248,7 @@ type fakeRuntimeProvider struct {
 	readPath      string
 	commands      []runtimes.Command
 	commandResult *runtimes.CommandResult
+	commandErr    error
 }
 
 func setupAgentAuditDB(t *testing.T) *sql.DB {
@@ -232,6 +293,9 @@ func (p *fakeRuntimeProvider) DestroyWorkspace(ctx context.Context, sessionID st
 
 func (p *fakeRuntimeProvider) ExecuteCommand(ctx context.Context, sessionID string, cmd runtimes.Command) (*runtimes.CommandResult, error) {
 	p.commands = append(p.commands, cmd)
+	if p.commandErr != nil {
+		return nil, p.commandErr
+	}
 	if p.commandResult != nil {
 		return p.commandResult, nil
 	}

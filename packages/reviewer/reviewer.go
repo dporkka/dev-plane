@@ -342,7 +342,7 @@ func (r *Reviewer) generateReview(diff string, testResults *TestResults, steps [
 	case testResults != nil:
 		report.TestCoverage = fmt.Sprintf("%.1f%% coverage", testResults.CoveragePercent)
 	case hasTests:
-		report.TestCoverage = "Tests included"
+		report.TestCoverage = "Test files changed; no test results"
 	default:
 		riskScore++
 		report.TestCoverage = "No tests detected"

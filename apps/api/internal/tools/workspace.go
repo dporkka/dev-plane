@@ -185,7 +185,7 @@ func (t *WorkspaceTools) SearchFiles(ctx context.Context, workspacePath string, 
 				relPath = parts[0]
 			}
 			var lineNum int
-			fmt.Sscanf(parts[1], "%d", &lineNum)
+			_, _ = fmt.Sscanf(parts[1], "%d", &lineNum)
 			results = append(results, searchResult{
 				File:    relPath,
 				Line:    lineNum,
@@ -272,7 +272,7 @@ func (t *WorkspaceTools) ApplyPatch(ctx context.Context, workspacePath string, i
 	if err := os.WriteFile(patchFile, []byte(req.Patch), 0644); err != nil {
 		return nil, fmt.Errorf("write patch file: %w", err)
 	}
-	defer os.Remove(patchFile)
+	defer func() { _ = os.Remove(patchFile) }()
 
 	// Try git apply first, then fall back to patch command
 	cmd := exec.CommandContext(ctx, "git", "-C", workspacePath, "apply", "--check", patchFile)
@@ -493,7 +493,8 @@ func (t *WorkspaceTools) CreateCommit(ctx context.Context, workspacePath string,
 
 // RunTests runs the project's test suite.
 // Input: {"command": "go test ./...", "timeout": 300}
-// Output: {"passed": true, "total": 50, "failed": 0, "skipped": 2, "duration_ms": 15000, "output": "..."}
+// Output: {"status": "passed", "passed": true, "total": 50, "failed": 0, "skipped": 2, "duration_ms": 15000, "output": "..."}
+// Status is "passed", "failed", or "unverified" when no test command was found.
 func (t *WorkspaceTools) RunTests(ctx context.Context, workspacePath string, input json.RawMessage) (json.RawMessage, error) {
 	var req struct {
 		Command string `json:"command,omitempty"`
@@ -506,6 +507,9 @@ func (t *WorkspaceTools) RunTests(ctx context.Context, workspacePath string, inp
 	testCommand := req.Command
 	if testCommand == "" {
 		testCommand = detectTestCommand(workspacePath)
+	}
+	if testCommand == "" {
+		return UnverifiedTestResult()
 	}
 
 	// Validate command against denylist
@@ -554,6 +558,7 @@ func (t *WorkspaceTools) RunTests(ctx context.Context, workspacePath string, inp
 	t.logger.Debug("run_tests", "command", testCommand, "passed", passed, "duration_ms", durationMs)
 
 	return json.Marshal(map[string]any{
+		"status":      TestStatus(passed),
 		"passed":      passed,
 		"total":       total,
 		"failed":      failed,
@@ -965,7 +970,29 @@ func detectTestCommand(workspacePath string) string {
 	if _, err := os.Stat(filepath.Join(workspacePath, "build.gradle")); err == nil {
 		return "./gradlew test"
 	}
-	return "echo 'No test command detected'"
+	return ""
+}
+
+// TestStatus names the outcome of a test command that ran.
+func TestStatus(passed bool) string {
+	if passed {
+		return "passed"
+	}
+	return "failed"
+}
+
+// UnverifiedTestResult is the run_tests result when there is no test command to
+// run. It is not a pass: nothing was executed.
+func UnverifiedTestResult() (json.RawMessage, error) {
+	return json.Marshal(map[string]any{
+		"status":      "unverified",
+		"passed":      false,
+		"total":       0,
+		"failed":      0,
+		"skipped":     0,
+		"duration_ms": 0,
+		"output":      "No test command detected, so no tests ran. Pass \"command\" to run one.",
+	})
 }
 
 // truncateString truncates a string to maxLen, appending ... if truncated.

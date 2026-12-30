@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-dev-control-plane/api/internal/tools"
 	"github.com/ai-dev-control-plane/models"
 	"github.com/ai-dev-control-plane/runtimes"
 )
@@ -192,7 +193,7 @@ func runtimeListDirectory(ctx context.Context, provider runtimes.Provider, sessi
 		req.Path = "."
 	}
 	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{
-		Dir:     req.Path,
+		Dir: req.Path,
 		Command: `for p in ./*; do
   [ -e "$p" ] || continue
   name=${p#./}
@@ -273,8 +274,8 @@ func runtimeRunCommand(ctx context.Context, provider runtimes.Provider, sessionI
 		timeoutSec = 600
 	}
 	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{
-		Command: req.Command,
-		Timeout: time.Duration(timeoutSec) * time.Second,
+		Command:     req.Command,
+		Timeout:     time.Duration(timeoutSec) * time.Second,
 		UnsafeShell: true,
 	})
 	if err != nil {
@@ -290,8 +291,8 @@ func runtimeRunCommand(ctx context.Context, provider runtimes.Provider, sessionI
 
 func runtimeInspectRepo(ctx context.Context, provider runtimes.Provider, sessionID string) (json.RawMessage, error) {
 	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{
-		Command: `find . -path './.git' -prune -o -type f -print | sed 's#^\./##' | head -n 1000`,
-		Timeout: 30 * time.Second,
+		Command:     `find . -path './.git' -prune -o -type f -print | sed 's#^\./##' | head -n 1000`,
+		Timeout:     30 * time.Second,
 		UnsafeShell: true,
 	})
 	if err != nil {
@@ -359,8 +360,8 @@ func runtimeCreateCommit(ctx context.Context, provider runtimes.Provider, sessio
 		return nil, fmt.Errorf("commit message is required")
 	}
 	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{
-		Command: "git add -A && git -c user.email=dev-plane@example.invalid -c user.name='Dev Plane' commit -m " + shellQuote(req.Message) + " && git rev-parse HEAD",
-		Timeout: 60 * time.Second,
+		Command:     "git add -A && git -c user.email=dev-plane@example.invalid -c user.name='Dev Plane' commit -m " + shellQuote(req.Message) + " && git rev-parse HEAD",
+		Timeout:     60 * time.Second,
 		UnsafeShell: true,
 	})
 	if err != nil || result == nil || result.ExitCode != 0 {
@@ -392,6 +393,14 @@ func runtimeRunTests(ctx context.Context, provider runtimes.Provider, sessionID 
 	testCommand := req.Command
 	if testCommand == "" {
 		testCommand = runtimeDetectTestCommand(ctx, provider, sessionID)
+		if testCommand == "" {
+			// A failed manifest read looks the same as a missing manifest, so
+			// confirm from a listing before reporting there is no command.
+			if err := runtimeConfirmNoManifest(ctx, provider, sessionID); err != nil {
+				return nil, fmt.Errorf("detect test command: %w", err)
+			}
+			return tools.UnverifiedTestResult()
+		}
 	}
 	if err := rejectDangerousRuntimeCommand(testCommand); err != nil {
 		return nil, err
@@ -412,6 +421,7 @@ func runtimeRunTests(ctx context.Context, provider runtimes.Provider, sessionID 
 	output := truncateRuntimeString(result.Stdout+result.Stderr, 50000)
 	total, failed, skipped := runtimeParseTestCounts(output)
 	return json.Marshal(map[string]any{
+		"status":      tools.TestStatus(result.ExitCode == 0),
 		"passed":      result.ExitCode == 0,
 		"total":       total,
 		"failed":      failed,
@@ -450,24 +460,47 @@ func runtimeDetectProjectShape(ctx context.Context, provider runtimes.Provider, 
 	return "unknown", ""
 }
 
+// runtimeTestManifests maps a manifest file to the test command it implies.
+var runtimeTestManifests = []struct {
+	file    string
+	command string
+}{
+	{"go.mod", "go test ./..."},
+	{"package.json", "npm test"},
+	{"Cargo.toml", "cargo test"},
+	{"requirements.txt", "python -m pytest"},
+	{"pyproject.toml", "pytest"},
+	{"pom.xml", "mvn test"},
+	{"build.gradle", "./gradlew test"},
+}
+
 func runtimeDetectTestCommand(ctx context.Context, provider runtimes.Provider, sessionID string) string {
-	for _, candidate := range []struct {
-		file    string
-		command string
-	}{
-		{"go.mod", "go test ./..."},
-		{"package.json", "npm test"},
-		{"Cargo.toml", "cargo test"},
-		{"requirements.txt", "python -m pytest"},
-		{"pyproject.toml", "pytest"},
-		{"pom.xml", "mvn test"},
-		{"build.gradle", "./gradlew test"},
-	} {
+	for _, candidate := range runtimeTestManifests {
 		if _, err := provider.ReadFile(ctx, sessionID, candidate.file); err == nil {
 			return candidate.command
 		}
 	}
-	return "echo 'No test command detected'"
+	return ""
+}
+
+// runtimeConfirmNoManifest returns an error if the workspace cannot be listed,
+// or if it lists a test manifest that detection failed to read.
+func runtimeConfirmNoManifest(ctx context.Context, provider runtimes.Provider, sessionID string) error {
+	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{Args: []string{"ls", "-1A"}, Timeout: 30 * time.Second})
+	if err != nil {
+		return fmt.Errorf("runtime unreachable: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("list workspace: exit %d: %s", result.ExitCode, truncateRuntimeString(result.Stderr, 500))
+	}
+	for _, name := range strings.Split(result.Stdout, "\n") {
+		for _, candidate := range runtimeTestManifests {
+			if name == candidate.file {
+				return fmt.Errorf("could not read %s", name)
+			}
+		}
+	}
+	return nil
 }
 
 func runtimeExtractFilesFromPatch(patch string) []string {
