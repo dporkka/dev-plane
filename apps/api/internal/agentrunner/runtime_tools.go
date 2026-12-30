@@ -393,9 +393,14 @@ func runtimeRunTests(ctx context.Context, provider runtimes.Provider, sessionID 
 	testCommand := req.Command
 	if testCommand == "" {
 		testCommand = runtimeDetectTestCommand(ctx, provider, sessionID)
-	}
-	if testCommand == "" {
-		return tools.UnverifiedTestResult()
+		if testCommand == "" {
+			// A failed manifest read looks the same as a missing manifest, so
+			// check the runtime answers before reporting there is no command.
+			if err := runtimeCheckReachable(ctx, provider, sessionID); err != nil {
+				return nil, fmt.Errorf("detect test command: %w", err)
+			}
+			return tools.UnverifiedTestResult()
+		}
 	}
 	if err := rejectDangerousRuntimeCommand(testCommand); err != nil {
 		return nil, err
@@ -473,6 +478,17 @@ func runtimeDetectTestCommand(ctx context.Context, provider runtimes.Provider, s
 		}
 	}
 	return ""
+}
+
+func runtimeCheckReachable(ctx context.Context, provider runtimes.Provider, sessionID string) error {
+	result, err := provider.ExecuteCommand(ctx, sessionID, runtimes.Command{Args: []string{"pwd"}, Timeout: 30 * time.Second})
+	if err != nil {
+		return fmt.Errorf("runtime unreachable: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("runtime unreachable: probe exited %d: %s", result.ExitCode, truncateRuntimeString(result.Stderr, 500))
+	}
+	return nil
 }
 
 func runtimeExtractFilesFromPatch(patch string) []string {

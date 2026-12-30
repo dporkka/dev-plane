@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -85,6 +86,20 @@ func TestRuntimeRunTestsDetectsCommandThroughProvider(t *testing.T) {
 	}
 }
 
+func TestRuntimeRunTestsUnreachableRuntimeIsAnError(t *testing.T) {
+	for name, provider := range map[string]*fakeRuntimeProvider{
+		"command fails":          {commandErr: errors.New("runner unreachable")},
+		"command exits non-zero": {commandResult: &runtimes.CommandResult{ExitCode: 1, Stderr: "No such container"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := runtimeRunTests(context.Background(), provider, "runtime-1", json.RawMessage(`{}`))
+			if err == nil {
+				t.Fatalf("runtimeRunTests() = %s, want an error", output)
+			}
+		})
+	}
+}
+
 func TestRuntimeRunTestsWithoutTestCommandIsUnverified(t *testing.T) {
 	sessionID := "runtime-1"
 	provider := &fakeRuntimeProvider{
@@ -107,8 +122,9 @@ func TestRuntimeRunTestsWithoutTestCommandIsUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executeTool() error: %v", err)
 	}
-	if len(provider.commands) != 0 {
-		t.Fatalf("commands = %#v, want none", provider.commands)
+	// Only the reachability probe may run; no test command.
+	if len(provider.commands) != 1 || strings.Join(provider.commands[0].Args, " ") != "pwd" {
+		t.Fatalf("commands = %#v, want only the pwd probe", provider.commands)
 	}
 	var decoded map[string]any
 	if err := json.Unmarshal(output, &decoded); err != nil {
@@ -222,6 +238,7 @@ type fakeRuntimeProvider struct {
 	readPath      string
 	commands      []runtimes.Command
 	commandResult *runtimes.CommandResult
+	commandErr    error
 }
 
 func setupAgentAuditDB(t *testing.T) *sql.DB {
@@ -266,6 +283,9 @@ func (p *fakeRuntimeProvider) DestroyWorkspace(ctx context.Context, sessionID st
 
 func (p *fakeRuntimeProvider) ExecuteCommand(ctx context.Context, sessionID string, cmd runtimes.Command) (*runtimes.CommandResult, error) {
 	p.commands = append(p.commands, cmd)
+	if p.commandErr != nil {
+		return nil, p.commandErr
+	}
 	if p.commandResult != nil {
 		return p.commandResult, nil
 	}
